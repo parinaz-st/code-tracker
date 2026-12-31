@@ -13,6 +13,7 @@ import org.codetracker.api.History;
 import org.codetracker.api.Version;
 import org.codetracker.element.Block;
 import org.codetracker.element.Method;
+import org.codetracker.util.Background;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.lib.Repository;
 import org.refactoringminer.api.Refactoring;
@@ -25,6 +26,7 @@ import java.util.stream.Collectors;
 public class BlockTrackerImpl extends BaseTracker implements BlockTracker {
     private final BlockTrackerChangeHistory changeHistory;
     private final int blameLineNumber;
+    private final UntouchedMethodCheck untouchedMethodCheck = new UntouchedMethodCheck();
 
     public BlockTrackerImpl(Repository repository, String startCommitId, String filePath,
                             String methodName, int methodDeclarationLineNumber,
@@ -54,12 +56,17 @@ public class BlockTrackerImpl extends BaseTracker implements BlockTracker {
             HashSet<String> analysedCommits = new HashSet<>();
             List<String> commits = null;
             String lastFileName = null;
+            //what the last step read of the parent
+            UMLModel lastLeftModel = null;
+            String lastParentCommitId = null;
+            String lastPath = null;
             while (!changeHistory.isEmpty()) {
                 Block currentBlock = changeHistory.poll();
                 if (currentBlock.isAdded()) {
                     commits = null;
                     continue;
                 }
+                final String currentMethodFilePath = currentBlock.getFilePath();
                 if (commits == null || !currentBlock.getFilePath().equals(lastFileName)) {
                     lastFileName = currentBlock.getFilePath();
                     commits = getCommits(repository, currentBlock.getVersion().getId(), currentBlock.getFilePath(), git);
@@ -68,6 +75,10 @@ public class BlockTrackerImpl extends BaseTracker implements BlockTracker {
                 }
                 if (analysedCommits.containsAll(commits))
                     break;
+                //the lines of the block's method in the last version read, so that the commits that do not touch them are not parsed;
+                //after a change, the last step read the version of the block that it queued
+                UntouchedMethodCheck.Carried carried = lastLeftModel != null && lastParentCommitId.equals(currentBlock.getVersion().getId()) && lastPath.equals(currentMethodFilePath) ?
+                        UntouchedMethodCheck.carry(Method.of(currentBlock.getOperation(), currentBlock.getVersion()), lastLeftModel, untouchedMethodCheck.content(repository, lastParentCommitId, lastPath)) : null;
                 for (String commitId : commits) {
                     if (analysedCommits.contains(commitId))
                         continue;
@@ -76,8 +87,21 @@ public class BlockTrackerImpl extends BaseTracker implements BlockTracker {
                     Version currentVersion = gitRepository.getVersion(commitId);
                     String parentCommitId = gitRepository.getParentId(commitId);
                     Version parentVersion = gitRepository.getVersion(parentCommitId);
+                    if (carried != null) {
+                        UntouchedMethodCheck.Carried skipped = "0".equals(parentCommitId) ? null : untouchedMethodCheck.skip(carried,
+                                untouchedMethodCheck.content(repository, commitId, currentMethodFilePath), untouchedMethodCheck.content(repository, parentCommitId, currentMethodFilePath));
+                        if (skipped != null) {
+                            //NO CHANGE, as the step would find it
+                            historyReport.analysedCommitsPlusPlus();
+                            historyReport.step2PlusPlus();
+                            carried = skipped;
+                            continue;
+                        }
+                    }
                     Method currentMethod = Method.of(currentBlock.getOperation(), currentVersion);
-                    UMLModel rightModel = getUMLModel(commitId, Collections.singleton(currentMethod.getFilePath()));
+                    //most steps need both versions
+                    Background<UMLModel> left = "0".equals(parentCommitId) ? null : Background.start(() -> getUMLModel(parentCommitId, Collections.singleton(currentMethodFilePath)));
+                    UMLModel rightModel = getUMLModel(commitId, Collections.singleton(currentMethodFilePath));
                     Method rightMethod = getMethod(rightModel, currentVersion, currentMethod::equalIdentifierIgnoringVersion);
                     if (rightMethod == null) {
                         continue;
@@ -99,7 +123,7 @@ public class BlockTrackerImpl extends BaseTracker implements BlockTracker {
                         changeHistory.add(leftBlock);
                         break;
                     }
-                    UMLModel leftModel = getUMLModel(parentCommitId, Collections.singleton(currentMethod.getFilePath()));
+                    UMLModel leftModel = left.get();
                     if(leftModel.getClassList().isEmpty()) {
                         Set<String> filePathsBefore = new LinkedHashSet<String>();
                         Set<String> filePathsCurrent = new LinkedHashSet<String>();
@@ -111,11 +135,34 @@ public class BlockTrackerImpl extends BaseTracker implements BlockTracker {
                             leftModel = getUMLModel(parentCommitId, matchingNames);
                         }
                     }
+                    lastLeftModel = leftModel;
+                    lastParentCommitId = parentCommitId;
+                    lastPath = currentMethodFilePath;
                     //NO CHANGE
                     Method leftMethod = getMethod(leftModel, parentVersion, rightMethod::equalIdentifierIgnoringVersion);
                     if (leftMethod != null) {
                         historyReport.step2PlusPlus();
+                        carried = leftMethod.getFilePath().equals(currentMethodFilePath) ?
+                                UntouchedMethodCheck.carry(leftMethod, leftModel, untouchedMethodCheck.content(repository, parentCommitId, currentMethodFilePath)) : null;
                         continue;
+                    }
+
+                    //NO CHANGE IN A NON-FIRST PARENT OF A MERGE COMMIT
+                    if (existsInNonFirstParent(commitId, rightMethod.getFilePath(), (model, version) -> getMethod(model, version, rightMethod::equalIdentifierIgnoringVersion) != null)) {
+                        historyReport.step2PlusPlus();
+                        continue;
+                    }
+                    carried = null;
+                    //NO CHANGE IN ANOTHER SOURCE FOLDER OF A NON-FIRST PARENT OF A MERGE COMMIT
+                    if (existsInOtherFolderOfNonFirstParent(commitId, rightMethod, (model, version) -> SourceFolderMove.follow(changeHistory, model, version, rightMethod, rightBlock) != null)) {
+                        historyReport.step3PlusPlus();
+                        break;
+                    }
+                    //STATEMENT WITHOUT CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+                    final UMLModel firstParentModel = leftModel;
+                    if (existsInNonFirstParent(commitId, rightMethod.getFilePath(), (model, version) -> changeHistory.checkUnchangedOnlyInNonFirstParent(firstParentModel, parentVersion, model, version, rightModel, rightMethod, rightBlock))) {
+                        historyReport.step3PlusPlus();
+                        break;
                     }
                     //CHANGE BODY OR DOCUMENT
                     leftMethod = getMethod(leftModel, parentVersion, rightMethod::equalIdentifierIgnoringVersionAndDocumentAndBody);
@@ -422,6 +469,23 @@ public class BlockTrackerImpl extends BaseTracker implements BlockTracker {
                     if (leftMethod != null) {
                         historyReport.step2PlusPlus();
                         continue;
+                    }
+
+                    //NO CHANGE IN A NON-FIRST PARENT OF A MERGE COMMIT
+                    if (existsInNonFirstParent(commitId, rightMethod.getFilePath(), (model, version) -> getMethod(model, version, rightMethod::equalIdentifierIgnoringVersion) != null)) {
+                        historyReport.step2PlusPlus();
+                        continue;
+                    }
+                    //NO CHANGE IN ANOTHER SOURCE FOLDER OF A NON-FIRST PARENT OF A MERGE COMMIT
+                    if (existsInOtherFolderOfNonFirstParent(commitId, rightMethod, (model, version) -> SourceFolderMove.follow(changeHistory, model, version, rightMethod, rightBlock) != null)) {
+                        historyReport.step3PlusPlus();
+                        break;
+                    }
+                    //STATEMENT WITHOUT CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+                    final UMLModel firstParentModel = leftModel;
+                    if (existsInNonFirstParent(commitId, rightMethod.getFilePath(), (model, version) -> changeHistory.checkUnchangedOnlyInNonFirstParent(firstParentModel, parentVersion, model, version, rightModel, rightMethod, rightBlock))) {
+                        historyReport.step3PlusPlus();
+                        break;
                     }
                     //CHANGE BODY OR DOCUMENT
                     leftMethod = getMethod(leftModel, parentVersion, rightMethod::equalIdentifierIgnoringVersionAndDocumentAndBody);

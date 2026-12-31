@@ -11,8 +11,8 @@ import org.codetracker.blame.util.BlameFormatter;
 import org.codetracker.blame.util.TabularPrint;
 import org.eclipse.jgit.lib.Repository;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -32,7 +32,7 @@ import static org.codetracker.blame.util.Utils.getOwner;
 import static org.codetracker.blame.util.Utils.getProject;
 
 /* Created by pourya on 2024-06-26*/
-@Disabled
+@DisabledIfEnvironmentVariable(named = "CI", matches = "true")
 public class CodeTrackerBlameTest {
     private static final GitService gitService = new GitServiceImpl();
     private final String REPOS_PATH = System.getProperty("user.dir") + "/tmp";
@@ -84,6 +84,21 @@ public class CodeTrackerBlameTest {
         "https://github.com/apache/ant/commit/a5598c47d123f149d442fde20753321ab39658eb, proposal/myrmidon/src/main/org/apache/tools/todo/util/regexp/JakartaOroRegexp.java, /src/test/resources/blame/blameTestWithLocalRepo27.txt",
         "https://github.com/apache/ant/commit/a5598c47d123f149d442fde20753321ab39658eb, proposal/myrmidon/src/main/org/apache/tools/todo/util/regexp/Jdk14RegexpRegexp.java, /src/test/resources/blame/blameTestWithLocalRepo28.txt",
         "https://github.com/apache/ant/commit/a5598c47d123f149d442fde20753321ab39658eb, proposal/myrmidon/src/main/org/apache/tools/todo/util/regexp/JakartaRegexpRegexp.java, /src/test/resources/blame/blameTestWithLocalRepo29.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-context/src/main/java/org/springframework/context/annotation/ConfigurationClassPostProcessor.java, /src/test/resources/blame/blameTestWithLocalRepo30.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-context/src/test/java/org/springframework/context/annotation/AbstractCircularImportDetectionTests.java, /src/test/resources/blame/blameTestWithLocalRepo31.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-web/src/main/java/org/springframework/web/util/UriComponents.java, /src/test/resources/blame/blameTestWithLocalRepo32.txt",
+        "https://github.com/mockito/mockito/commit/077562ea54f1fa87ff8dd233c3060ddbf0f1ce26, src/test/java/org/mockito/internal/util/reflection/GenericMasterTest.java, /src/test/resources/blame/blameTestWithLocalRepo33.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-context/src/test/java/org/springframework/context/annotation/AnnotationConfigApplicationContextTests.java, /src/test/resources/blame/blameTestWithLocalRepo34.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-context/src/test/java/org/springframework/context/annotation/configuration/ConfigurationBeanNameTests.java, /src/test/resources/blame/blameTestWithLocalRepo35.txt",
+        "https://github.com/mockito/mockito/commit/077562ea54f1fa87ff8dd233c3060ddbf0f1ce26, src/test/java/org/mockitousage/basicapi/ReplacingObjectMethodsTest.java, /src/test/resources/blame/blameTestWithLocalRepo36.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-context/src/test/java/org/springframework/context/annotation/PropertySourceAnnotationTests.java, /src/test/resources/blame/blameTestWithLocalRepo37.txt",
+        "https://github.com/mockito/mockito/commit/077562ea54f1fa87ff8dd233c3060ddbf0f1ce26, src/test/java/org/mockitousage/basicapi/MocksSerializationTest.java, /src/test/resources/blame/blameTestWithLocalRepo38.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-context/src/main/java/org/springframework/context/annotation/ConfigurationClassParser.java, /src/test/resources/blame/blameTestWithLocalRepo39.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-beans/src/test/java/org/springframework/beans/ExtendedBeanInfoTests.java, /src/test/resources/blame/blameTestWithLocalRepo40.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-webmvc/src/test/java/org/springframework/web/servlet/view/RedirectViewTests.java, /src/test/resources/blame/blameTestWithLocalRepo41.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-webmvc/src/main/java/org/springframework/web/servlet/handler/AbstractHandlerMethodMapping.java, /src/test/resources/blame/blameTestWithLocalRepo42.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-core/src/main/java/org/springframework/core/io/support/PathMatchingResourcePatternResolver.java, /src/test/resources/blame/blameTestWithLocalRepo43.txt",
+        "https://github.com/spring-projects/spring-framework/commit/b325c74216fd9564a36602158fa1269e2e832874, spring-web/src/main/java/org/springframework/http/MediaType.java, /src/test/resources/blame/blameTestWithLocalRepo44.txt",
         "https://github.com/eclipse/jgit/commit/bd1a82502680b5de5bf86f6c4470185fd1602386, org.eclipse.jgit/src/org/eclipse/jgit/internal/storage/pack/PackWriter.java, /src/test/resources/blame/blameTestUntilCommitZero.txt",
         "https://github.com/JetBrains/intellij-community/commit/ecb1bb9d4d484ae63ee77f8ad45bdce154db9356, java/compiler/impl/src/com/intellij/compiler/CompilerManagerImpl.java, /src/test/resources/blame/blameTestUntilCommitZero2.txt",
         "https://github.com/JetBrains/intellij-community/commit/ecb1bb9d4d484ae63ee77f8ad45bdce154db9356, java/compiler/impl/src/com/intellij/compiler/actions/CompileDirtyAction.java, /src/test/resources/blame/blameTestUntilCommitZero3.txt"

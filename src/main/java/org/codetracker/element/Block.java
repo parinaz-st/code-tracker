@@ -1,6 +1,7 @@
 package org.codetracker.element;
 
 import gr.uom.java.xmi.LocationInfo;
+import gr.uom.java.xmi.UMLAttribute;
 import gr.uom.java.xmi.VariableDeclarationContainer;
 import gr.uom.java.xmi.LocationInfo.CodeElementType;
 import gr.uom.java.xmi.decomposition.*;
@@ -35,6 +36,8 @@ public class Block extends BaseCodeElement {
     }
 
     public static Block of(CompositeStatementObject composite, VariableDeclarationContainer operation, Version version) {
+        if (operation instanceof UMLAttribute)
+            return of(composite, Attribute.of((UMLAttribute) operation, version));
         Method method = Method.of(operation, version);
         return of(composite, method);
     }
@@ -64,6 +67,8 @@ public class Block extends BaseCodeElement {
     }
 
     public static Block of(StatementObject statement, VariableDeclarationContainer operation, Version version) {
+        if (operation instanceof UMLAttribute)
+            return of(statement, Attribute.of((UMLAttribute) operation, version));
         Method method = Method.of(operation, version);
         return of(statement, method);
     }
@@ -158,11 +163,10 @@ public class Block extends BaseCodeElement {
     }
 
     public static Block of(AbstractStatement statement, VariableDeclarationContainer operation, Version version) {
-        Method method = Method.of(operation, version);
         if (statement instanceof StatementObject)
-            return of((StatementObject) statement, method);
+            return of((StatementObject) statement, operation, version);
         else
-            return of((CompositeStatementObject) statement, method);
+            return of((CompositeStatementObject) statement, operation, version);
     }
 
     public static Block of(AbstractStatement statement, Method method) {
@@ -197,6 +201,29 @@ public class Block extends BaseCodeElement {
     	}
     	return false;
     }
+
+	/** Equal statements of a method have the same identifier, only their position tells them apart. */
+	@Override
+	public boolean equals(Object o) {
+		return super.equals(o) && getLocation().getStartLine() == ((Block) o).getLocation().getStartLine();
+	}
+
+	@Override
+	public int hashCode() {
+		return 31 * super.hashCode() + getLocation().getStartLine();
+	}
+
+	/** Checks if the other block, from the same version of the file, is this statement, and not only an equal one. */
+	public boolean isSameStatement(Block other) {
+		return equalIdentifierIgnoringVersion(other) && getLocation().getStartLine() == other.getLocation().getStartLine();
+	}
+
+	/** The line of this statement in the body of its method. It stays the same, when a commit only moves the method. */
+	int lineInBody() {
+		LocationInfo container = operation.getBody() != null ?
+				operation.getBody().getCompositeStatement().getLocationInfo() : operation.getLocationInfo();
+		return getLocation().getStartLine() - container.getStartLine();
+	}
 
 	public int signatureStartLine() {
 		return composite.getLocationInfo().getStartLine();

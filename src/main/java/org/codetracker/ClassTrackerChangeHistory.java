@@ -1,7 +1,7 @@
 package org.codetracker;
 
-import java.io.IOException;
 import java.io.StringReader;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -136,7 +136,7 @@ public class ClassTrackerChangeHistory extends AbstractChangeHistory<Class> {
                     leftUMLClass = moveAndRenameClassRefactoring.getOriginalClass();
                     rightUMLClass = moveAndRenameClassRefactoring.getRenamedClass();
                     if (!leftUMLClass.isTopLevel() && rightUMLClass.isTopLevel()) {
-                    	changeType = Change.Type.INTRODUCED;
+                        changeType = Change.Type.INTRODUCED;
                     }
                     else {
 	                    changeType = Change.Type.RENAME;
@@ -188,9 +188,12 @@ public class ClassTrackerChangeHistory extends AbstractChangeHistory<Class> {
                 }
                 case EXTRACT_INTERFACE:
                 case EXTRACT_SUPERCLASS: {
-                    ExtractSuperclassRefactoring extractSuperclassRefactoring = (ExtractSuperclassRefactoring) refactoring;
-                    leftUMLClass = extractSuperclassRefactoring.getExtractedClass();
-                    rightUMLClass = extractSuperclassRefactoring.getExtractedClass();
+                    //RefactoringMiner reports some extracted superclasses as ExtractClassRefactoring
+                    UMLClass extractedClass = refactoring instanceof ExtractClassRefactoring ?
+                            ((ExtractClassRefactoring) refactoring).getExtractedClass() :
+                            ((ExtractSuperclassRefactoring) refactoring).getExtractedClass();
+                    leftUMLClass = extractedClass;
+                    rightUMLClass = extractedClass;
                     changeType = Change.Type.INTRODUCED;
                     break;
                 }
@@ -204,9 +207,12 @@ public class ClassTrackerChangeHistory extends AbstractChangeHistory<Class> {
                 }
                 case CHANGE_TYPE_DECLARATION_KIND: {
                     ChangeTypeDeclarationKindRefactoring changeTypeDeclarationKindRefactoring = (ChangeTypeDeclarationKindRefactoring)refactoring;
-                    leftUMLClass = changeTypeDeclarationKindRefactoring.getClassBefore();
-                    rightUMLClass = changeTypeDeclarationKindRefactoring.getClassAfter();
-                    changeType = Change.Type.TYPE_CHANGE;
+                    if (changeTypeDeclarationKindRefactoring.getClassBefore() instanceof UMLAbstractClass &&
+                            changeTypeDeclarationKindRefactoring.getClassAfter() instanceof UMLAbstractClass) {
+                        leftUMLClass = (UMLAbstractClass) changeTypeDeclarationKindRefactoring.getClassBefore();
+                        rightUMLClass = (UMLAbstractClass) changeTypeDeclarationKindRefactoring.getClassAfter();
+                        changeType = Change.Type.TYPE_CHANGE;
+                    }
                     break;
                 }
             }
@@ -236,27 +242,27 @@ public class ClassTrackerChangeHistory extends AbstractChangeHistory<Class> {
     public boolean isClassAdded(UMLModelDiff modelDiff, Version currentVersion, Version parentVersion, Predicate<Class> equalOperator) {
         List<UMLClass> addedClasses = modelDiff.getAddedClasses();
         for (UMLClass umlClass : addedClasses) {
-            Class rightClass = Class.of(umlClass, currentVersion);
-            if (equalOperator.test(rightClass)) {
-                Class leftClass = Class.of(umlClass, parentVersion);
-                classChangeHistory.handleAdd(leftClass, rightClass, "new class");
-                classChangeHistory.connectRelatedNodes();
-                elements.addFirst(leftClass);
+            if (handleAddClass(currentVersion, parentVersion, equalOperator, umlClass, "new class"))
                 return true;
-            }
         }
         for (Refactoring r : modelDiff.getDetectedRefactorings()) {
             if (r instanceof ReplaceAnonymousWithClassRefactoring) {
                 ReplaceAnonymousWithClassRefactoring replaceAnonymous = (ReplaceAnonymousWithClassRefactoring)r;
-                Class rightClass = Class.of(replaceAnonymous.getAddedClass(), currentVersion);
-                if (equalOperator.test(rightClass)) {
-                    Class leftClass = Class.of(replaceAnonymous.getAddedClass(), parentVersion);
-                    classChangeHistory.handleAdd(leftClass, rightClass, "new class");
-                    classChangeHistory.connectRelatedNodes();
-                    elements.addFirst(leftClass);
+                if (handleAddClass(currentVersion, parentVersion, equalOperator, replaceAnonymous.getAddedClass(), "new class"))
                     return true;
-                }
             }
+        }
+        return false;
+    }
+
+    public boolean handleAddClass(Version currentVersion, Version parentVersion, Predicate<Class> equalOperator, UMLAbstractClass umlClass, String comment) {
+        Class rightClass = Class.of(umlClass, currentVersion);
+        if (equalOperator.test(rightClass)) {
+            Class leftClass = Class.of(umlClass, parentVersion);
+            classChangeHistory.handleAdd(leftClass, rightClass, comment);
+            classChangeHistory.connectRelatedNodes();
+            elements.addFirst(leftClass);
+            return true;
         }
         return false;
     }
@@ -336,7 +342,7 @@ public class ClassTrackerChangeHistory extends AbstractChangeHistory<Class> {
 						}
 					}
 				}
-			} catch(IOException e) {
+			} catch(UncheckedIOException e) {
 				e.printStackTrace();
 			}
 		}

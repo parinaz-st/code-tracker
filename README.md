@@ -15,6 +15,8 @@ This project aims to introduce CodeTracker, a refactoring-aware tool that can ge
       * [How to blame an entire file](#how-to-blame-an-entire-file)
   * [How to Track Blocks](#how-to-track-blocks)
   * [How to Track Methods](#how-to-track-methods)
+      * [How to track a method forward](#how-to-track-a-method-forward)
+      * [Large repositories](#large-repositories)
   * [How to Track Variables](#how-to-track-variables)
   * [How to Track Attributes](#how-to-track-attributes)
   * [Cross-language Tracking](#cross-language-tracking)
@@ -321,6 +323,30 @@ In the code snippet below we demonstrate how to print all changes performed in t
     }
 ```
 
+## How to track a method forward
+`buildForward()` tracks a method from the commit that introduces it (`startCommitId`) to the `HEAD` of the repository, and gives the same history as tracking it backward from `HEAD`.
+```java
+MethodTracker methodTracker = CodeTracker.methodTracker()
+    .repository(repository)
+    .filePath(filePathInTheStartCommit)
+    .startCommitId(introducingCommitId)
+    .methodName(methodName)
+    .methodDeclarationLineNumber(lineInTheStartCommit)
+    .buildForward();
+History<Method> history = methodTracker.track();
+```
+If the method is deleted, the history ends with a `removed` change at the commit that deletes it. `removed` means that CodeTracker found no successor of the method in that commit.
+
+To stop at an earlier commit, for example to reproduce the results of an experiment, add `.endCommitId(commitId)` before `.buildForward()`.
+
+## Large repositories
+Method tracking in a repository with a long history, such as the Linux kernel, is faster with a [commit-graph](https://git-scm.com/docs/git-commit-graph) that has changed-path filters. Create it once per clone:
+```
+git config core.commitGraph true
+git commit-graph write --reachable --changed-paths
+```
+If the clone has a `.git/info/grafts` file, for example to join older history, git writes no commit-graph while the file is there. Move the file away, run the two commands, and move it back. CodeTracker then uses both the grafts and the commit-graph.
+
 # How to Track Variables
 CodeTracker can track the history of variables in git repositories.
 
@@ -580,13 +606,19 @@ The oracle we used to evaluate CodeTracker is an extension of [CodeShovel oracle
 **expectedChanges**: list of changes on the tracked program element in the commit history of the project  
 **parentCommitId**: parent commit SHA-1  
 **commitId**: child commit SHA-1  
+**altCommitId**: (optional) another commit that could also be credited with the same change (see [Changes brought in by merge commits](#changes-brought-in-by-merge-commits))  
 **commitTime**: commit time in Unix epoch (or Unix time or POSIX time or Unix timestamp) format  
 **changeType**: type change  
 **elementFileBefore**: file path in the parent commit  
 **elementNameBefore**: unique string key of the program element in the parent commit  
 **elementFileAfter**: file path in the child commit  
 **elementNameAfter**: unique string key of the program element in the child commit  
+**elementStartLineBefore**, **elementEndLineBefore**: line range of the method in the parent commit, Javadoc and annotations included (method oracle only; not given for *introduced* changes)  
+**elementStartLineAfter**, **elementEndLineAfter**: line range of the method in the child commit, Javadoc and annotations included (method oracle only)  
 **comment**: Refactoring or change description
+
+### Changes brought in by merge commits
+When a merge commit keeps a method, attribute, or the method of a block or variable exactly as it is in a non-first parent, the change is credited to the side-branch commit that made it, not to the merge (the merge is kept as `altCommitId`). Online tracking follows this rule, and so does the local tracking used by the method, block, variable and attribute oracle tests. In 2026 the method oracle was aligned with it: in 16 method histories, 30 changes moved from merges to side-branch commits, 5 other changes on those side branches were added, and 4 changes of `jetty-HttpTransportOverHTTP2-send` were removed, because they were made on the main branch but the merge kept the side branch's version of the method. The block, variable and attribute oracles were aligned later in the same way: in 37 block, 17 variable and 11 attribute histories, 85 changes moved, 8 were added and 19 were removed. When the merge combines changes of both parents in the same method, the rule applies to each block and variable, and in online tracking to each comment and annotation: if it is unchanged in a non-first parent, but not in the first one, its history continues in the merged branch. A block, comment or annotation is unchanged if its text is the same, and a variable if its name, type, `final` modifier and annotations are the same, because its history does not include changes of its value. In 4 block histories, 5 changes moved from merges for this reason, 1 was added, and 2 moved to an earlier commit with the same change on the merged branch. In 1 variable history, 1 change moved. When one of the merged branches has moved the file to another source folder (for example, `org.springframework.context/` to `spring-context/`), the non-first parent does not have the path of the merged file. If it has exactly one file with the same package and name in another source folder, and the method, attribute, class, or the method of the block or variable is the same there, its history continues in that file. For methods, attributes and classes, the history still has the *container change* of the commit that moved the file. Tracking a method forward follows the same rule. In 3 method, 11 block, 8 variable and 2 attribute histories of `spring-framework`, 38 changes moved from merges for this reason, and 8 were added. In online tracking, the history of an import, a comment or an annotation continues in that file if its class, attribute or method is the same there. File-level blame, online and local, continues in that file only if the whole file is the same there; when the merge combines both versions of the file, the merge is blamed. Files that a branch renamed or moved to another package are not covered. File-level blame, online and local, follows the same rules for the imports, methods, attributes, nested classes and class comments of the file, and for the statements, comments and annotations of a method, if the modifiers and annotations of the class are the same in both parents of the merge. Otherwise the merge is blamed, because the class is not found in the commits of the merged branch. In the expected results of the file-level blame tests, the blame of 334 lines in 6 files moved from merges for this reason. Local tracking reads the non-first parents of a merge from RefactoringMiner's per-parent cache entries (`oracle/commits/<repository>-<commit>-parent-<N>.json`), which list only the files the trackers read.
 
 ### Some Samples of CodeShovel's false cases
 In the extended oracle we fixed all inaccuracies that we found in the original oracle. For example, the following methods in the original oracle are erroneously matched with another method which is extracted from their body. In fact, these methods are *introduced* as a result of an Extract Method refactoring.

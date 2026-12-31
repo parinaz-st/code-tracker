@@ -1,14 +1,16 @@
 package org.codetracker;
 
-import java.io.IOException;
 import java.io.StringReader;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.tuple.Pair;
@@ -40,6 +42,8 @@ import gr.uom.java.xmi.UMLClass;
 import gr.uom.java.xmi.UMLComment;
 import gr.uom.java.xmi.UMLEnumConstant;
 import gr.uom.java.xmi.UMLJavadoc;
+import gr.uom.java.xmi.UMLModel;
+import gr.uom.java.xmi.UMLOperation;
 import gr.uom.java.xmi.decomposition.AbstractCodeFragment;
 import gr.uom.java.xmi.decomposition.UMLOperationBodyMapper;
 import gr.uom.java.xmi.diff.AddAttributeAnnotationRefactoring;
@@ -63,6 +67,7 @@ import gr.uom.java.xmi.diff.RemoveAttributeAnnotationRefactoring;
 import gr.uom.java.xmi.diff.RemoveAttributeModifierRefactoring;
 import gr.uom.java.xmi.diff.RenameAttributeRefactoring;
 import gr.uom.java.xmi.diff.RenameOperationRefactoring;
+import gr.uom.java.xmi.diff.ReplaceAnonymousWithClassRefactoring;
 import gr.uom.java.xmi.diff.SplitOperationRefactoring;
 import gr.uom.java.xmi.diff.UMLAbstractClassDiff;
 import gr.uom.java.xmi.diff.UMLAnonymousClassDiff;
@@ -253,6 +258,10 @@ public class CommentTrackerChangeHistory extends AbstractChangeHistory<Comment> 
                                 	elements.addFirst(commentBefore);
                                 }
                     		}
+                    		else if (extractMatches == 0 && rightComment.getComment() instanceof UMLJavadoc) {
+                    			//the Javadoc of the method that the extracted method calls was compared
+                    			addedMethod(extractedMethod, rightComment, parentVersion);
+                    		}
                         }
                         else {
                         	Comment commentBefore;
@@ -370,6 +379,17 @@ public class CommentTrackerChangeHistory extends AbstractChangeHistory<Comment> 
                     }
                     break;
                 }
+                case REPLACE_ANONYMOUS_WITH_CLASS: {
+                    ReplaceAnonymousWithClassRefactoring anonymousWithClassRefactoring = (ReplaceAnonymousWithClassRefactoring) refactoring;
+                    for (UMLOperationBodyMapper bodyMapper : anonymousWithClassRefactoring.getDiff().getOperationBodyMapperList()) {
+                        Method methodAfter = Method.of(bodyMapper.getContainer2(), currentVersion);
+                        if (equalMethod.test(methodAfter)) {
+                            addedMethod(methodAfter, rightComment, parentVersion);
+                            return true;
+                        }
+                    }
+                    break;
+                }
                 case MERGE_OPERATION: {
                     MergeOperationRefactoring mergeOperationRefactoring = (MergeOperationRefactoring) refactoring;
                     Method methodAfter = Method.of(mergeOperationRefactoring.getNewMethodAfterMerge(), currentVersion);
@@ -421,6 +441,11 @@ public class CommentTrackerChangeHistory extends AbstractChangeHistory<Comment> 
                                         return true;
                                     }
                                 }
+                                //comments that are new in this method
+                                if (equalMethod.test(Method.of(bodyMapper.getContainer2(), currentVersion)) &&
+                                        checkBodyOfMatchedOperations(currentVersion, parentVersion, rightComment::equalIdentifierIgnoringVersion, bodyMapper)) {
+                                    return true;
+                                }
                             }
                         }
                     }
@@ -454,9 +479,43 @@ public class CommentTrackerChangeHistory extends AbstractChangeHistory<Comment> 
         return isAdded(umlOperationBodyMapper, currentVersion, parentVersion, equalOperator);
     }
 
+    /**
+     * Follows the comment to a non-first parent of a merge commit, if it is unchanged in that parent, but not in the first one.
+     * In that case, the merged branch brought in the comment, although the merge combined the changes of both parents in its method.
+     */
+    public boolean checkUnchangedOnlyInNonFirstParent(UMLModel firstParentModel, Version firstParentVersion, UMLModel parentModel, Version parentVersion, UMLModel rightModel, Method rightMethod, Comment rightComment) {
+        return checkUnchangedOnlyInNonFirstParent(() -> MergeParentMapper.map(firstParentModel, firstParentVersion, rightModel, rightMethod),
+                MergeParentMapper.map(parentModel, parentVersion, rightModel, rightMethod), parentVersion, rightComment);
+    }
+
+    /** The same check with the mappers of the method in the first and in the non-first parent to the method in the merge. */
+    boolean checkUnchangedOnlyInNonFirstParent(Supplier<UMLOperationBodyMapper> firstParentMapper, UMLOperationBodyMapper parentMapper, Version parentVersion, Comment rightComment) {
+        Predicate<Comment> equalComment = rightComment::equalIdentifierIgnoringVersion;
+        Version currentVersion = rightComment.getVersion();
+        return isUnchanged(parentMapper, currentVersion, equalComment) &&
+                !isUnchanged(firstParentMapper.get(), currentVersion, equalComment) &&
+                checkBodyOfMatchedOperations(currentVersion, parentVersion, equalComment, parentMapper);
+    }
+
+    private static boolean isUnchanged(UMLOperationBodyMapper umlOperationBodyMapper, Version currentVersion, Predicate<Comment> equalOperator) {
+        if (umlOperationBodyMapper == null)
+            return false;
+        for (Pair<UMLComment, UMLComment> mapping : umlOperationBodyMapper.getCommentListDiff().getCommonComments()) {
+            Comment commentAfter = Comment.of(mapping.getRight(), umlOperationBodyMapper.getContainer2(), currentVersion);
+            if (commentAfter != null && equalOperator.test(commentAfter) && mapping.getLeft().getText().equals(mapping.getRight().getText()))
+                return true;
+        }
+        if (umlOperationBodyMapper.getJavadocDiff().isPresent()) {
+            UMLJavadocDiff javadocDiff = umlOperationBodyMapper.getJavadocDiff().get();
+            Comment commentAfter = Comment.of(javadocDiff.getJavadocAfter(), umlOperationBodyMapper.getContainer2(), currentVersion);
+            return commentAfter != null && equalOperator.test(commentAfter) && javadocDiff.getJavadocBefore().getText().equals(javadocDiff.getJavadocAfter().getText());
+        }
+        return false;
+    }
+
     public boolean isMatched(Pair<? extends UMLAttribute, ? extends UMLAttribute> pair, Version currentVersion, Version parentVersion, Predicate<Comment> equalOperator) {
     	int matches = 0;
-    	UMLCommentListDiff commentDiff = new UMLCommentListDiff(pair.getLeft().getComments(), pair.getRight().getComments());
+    	UMLCommentListDiff commentDiff = new UMLCommentListDiff(getComments(pair.getLeft()), getComments(pair.getRight()));
     	for (Pair<UMLComment, UMLComment> mapping : commentDiff.getCommonComments()) {
             Comment commentAfter = Comment.of(mapping.getRight(), pair.getRight(), currentVersion);
             if (commentAfter != null && equalOperator.test(commentAfter)) {
@@ -589,8 +648,26 @@ public class CommentTrackerChangeHistory extends AbstractChangeHistory<Comment> 
         commentChangeHistory.connectRelatedNodes();
     }
 
+    /** The comments that {@link Attribute#findComment} finds: also those in the anonymous classes of the attribute, which RefactoringMiner keeps in their operations. */
+    private static List<UMLComment> getComments(UMLAttribute attribute) {
+    	List<UMLComment> comments = new ArrayList<>(attribute.getComments());
+    	for (UMLAnonymousClass anonymousClass : attribute.getAnonymousClassList()) {
+    		for (UMLOperation operation : anonymousClass.getOperations()) {
+    			for (UMLComment comment : operation.getComments()) {
+    				if (!comments.contains(comment)) {
+    					comments.add(comment);
+    				}
+    			}
+    		}
+    	}
+    	if (comments.size() > attribute.getComments().size()) {
+    		comments.sort(Comparator.comparingInt(comment -> comment.getLocationInfo().getStartOffset()));
+    	}
+    	return comments;
+    }
+
     private boolean isAdded(Pair<? extends UMLAttribute, ? extends UMLAttribute> pair, Version currentVersion, Version parentVersion, Predicate<Comment> equalOperator) {
-    	UMLCommentListDiff commentDiff = new UMLCommentListDiff(pair.getLeft().getComments(), pair.getRight().getComments());
+    	UMLCommentListDiff commentDiff = new UMLCommentListDiff(getComments(pair.getLeft()), getComments(pair.getRight()));
     	for (UMLComment comment : commentDiff.getAddedComments()) {
             Comment commentAfter = Comment.of(comment, pair.getRight(), currentVersion);
             if (equalOperator.test(commentAfter)) {
@@ -1006,6 +1083,13 @@ public class CommentTrackerChangeHistory extends AbstractChangeHistory<Comment> 
 						if (!subListFound) {
 							for (String line : affectedLines) {
 								List<Integer> matchingIndices = findAllMatchingIndices(start, line);
+								if (matchingIndices.isEmpty() && !revised.contains(line.stripTrailing())) {
+									//a later commit may have removed only the trailing whitespace of the line
+									List<Integer> strippedIndices = findAllMatchingIndices(start, line.stripTrailing());
+									if (strippedIndices.size() == 1) {
+										matchingIndices = strippedIndices;
+									}
+								}
 								for (Integer index : matchingIndices) {
 									if (original.size() > index && revised.size() > index &&
 											original.get(index).equals(line) && revised.get(index).equals(line)) {
@@ -1026,7 +1110,7 @@ public class CommentTrackerChangeHistory extends AbstractChangeHistory<Comment> 
 						}
 					}
 				}
-			} catch(IOException e) {
+			} catch(UncheckedIOException e) {
 				e.printStackTrace();
 			}
 		}

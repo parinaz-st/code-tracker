@@ -88,12 +88,21 @@ public class Method extends BaseCodeElement {
 		return methodSignatureStartLine;
 	}
 
+	/** The text of the signature. Empty for the members of annotation types, because RefactoringMiner does not provide it. */
+	public String getActualSignature() {
+		String signature = umlOperation instanceof UMLOperation ? ((UMLOperation) umlOperation).getActualSignature() : null;
+		return signature != null ? signature : "";
+	}
+
     public boolean isMultiLine() {
     	if (umlOperation.getBody() != null && umlOperation instanceof UMLOperation) {
     		int bodyStartLine = umlOperation.getBody().getCompositeStatement().getLocationInfo().getStartLine();
     		int methodSignatureStartLine = signatureStartLine();
     		if (methodSignatureStartLine != -1)
     			return bodyStartLine > methodSignatureStartLine;
+    	}
+    	else if (umlOperation.getBody() == null) {
+    		return signatureStartLine() != -1 && getActualSignature().contains("\n");
     	}
     	return false;
     }
@@ -164,7 +173,8 @@ public class Method extends BaseCodeElement {
      * Indexes the statements of this method by the identifier (ignoring version) of their block, in the same
      * traversal order as {@link #findBlock(Predicate)}. For an identifier, the index holds the statement of the block
      * that {@code findBlock(b -> b.getIdentifierIgnoringVersion().equals(identifier))} would return.
-     * Use {@link #findBlock(Map, String)} to look up a block.
+     * It also holds each statement by its identifier and its line in the method body.
+     * Use {@link #findBlock(Map, Block)} to look up a block.
      */
     public Map<String, AbstractStatement> blockIndex() {
         Map<String, AbstractStatement> index = new HashMap<>();
@@ -191,6 +201,7 @@ public class Method extends BaseCodeElement {
             Block block = Block.of(composite, this);
             if (block != null) {
                 index.putIfAbsent(block.getIdentifierIgnoringVersion(), composite);
+                index.putIfAbsent(positionKey(block), composite);
             }
         }
     }
@@ -202,6 +213,25 @@ public class Method extends BaseCodeElement {
     public Block findBlock(Map<String, AbstractStatement> blockIndex, String identifier) {
         AbstractStatement statement = blockIndex.get(identifier);
         return statement != null ? Block.of(statement, this) : null;
+    }
+
+    /**
+     * Finds the statement of this method that is equal to the given one, using an index built by {@link #blockIndex()}.
+     * Of several equal statements, it is the one on the same line of the method body, or else the first one.
+     */
+    public Block findBlock(Map<String, AbstractStatement> blockIndex, Block currentBlock) {
+        Block block = findBlock(blockIndex, positionKey(currentBlock));
+        return block != null ? block : findBlock(blockIndex, currentBlock.getIdentifierIgnoringVersion());
+    }
+
+    /** Equivalent to {@link #findBlock(Map, Block)}, without an index. */
+    public Block findBlock(Block currentBlock) {
+        Block block = findBlock(b -> positionKey(b).equals(positionKey(currentBlock)));
+        return block != null ? block : findBlock(currentBlock::equalIdentifierIgnoringVersion);
+    }
+
+    private static String positionKey(Block block) {
+        return block.getIdentifierIgnoringVersion() + "@" + block.lineInBody();
     }
 
     public Block findBlockWithoutName(Predicate<Block> equalOperator) {
@@ -501,7 +531,9 @@ public class Method extends BaseCodeElement {
     }
 
 	public void checkClosingBracket(int lineNumber) {
-		if (getLocation().getEndLine() == lineNumber) {
+		//the only line of a declaration, or the last line of one without a body, is not a closing bracket
+		if (getLocation().getEndLine() == lineNumber && umlOperation.getBody() != null &&
+				umlOperation.getBody().getCompositeStatement().getLocationInfo().getStartLine() < lineNumber) {
 			setClosingCurlyBracket(true);
 		}
 	}

@@ -1,7 +1,7 @@
 package org.codetracker;
 
-import java.io.IOException;
 import java.io.StringReader;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -89,12 +89,18 @@ import gr.uom.java.xmi.diff.UMLClassRenameDiff;
 import gr.uom.java.xmi.diff.UMLModelDiff;
 
 public class MethodTrackerChangeHistory extends AbstractChangeHistory<Method> {
-	private final ChangeHistory<Method> methodChangeHistory = new ChangeHistory<>();
+	private final ChangeHistory<Method> methodChangeHistory;
     private final String methodName;
     private final int methodDeclarationLineNumber;
     private Method sourceOperation;
 
 	public MethodTrackerChangeHistory(String methodName, int methodDeclarationLineNumber) {
+		this(methodName, methodDeclarationLineNumber, new ChangeHistory<>());
+	}
+
+	/** Writes the changes to the given graph; forward tracking passes one that records them, to replay them later. */
+	MethodTrackerChangeHistory(String methodName, int methodDeclarationLineNumber, ChangeHistory<Method> methodChangeHistory) {
+		this.methodChangeHistory = methodChangeHistory;
 		this.methodName = methodName;
 		this.methodDeclarationLineNumber = methodDeclarationLineNumber;
 	}
@@ -1001,9 +1007,9 @@ public class MethodTrackerChangeHistory extends AbstractChangeHistory<Method> {
 				Pair<Method, Method> pair = Pair.of(methodBefore, methodAfter);
 				Method startMethod = getStart();
 				if (startMethod != null) {
-					List<String> start = IOUtils.readLines(new StringReader(((UMLOperation)startMethod.getUmlOperation()).getActualSignature()));
-					List<String> original = IOUtils.readLines(new StringReader(((UMLOperation)methodBefore.getUmlOperation()).getActualSignature()));
-					List<String> revised = IOUtils.readLines(new StringReader(((UMLOperation)methodAfter.getUmlOperation()).getActualSignature()));
+					List<String> start = IOUtils.readLines(new StringReader(startMethod.getActualSignature()));
+					List<String> original = IOUtils.readLines(new StringReader(methodBefore.getActualSignature()));
+					List<String> revised = IOUtils.readLines(new StringReader(methodAfter.getActualSignature()));
 		
 					Patch<String> patch = DiffUtils.diff(original, revised);
 					List<AbstractDelta<String>> deltas = patch.getDeltas();
@@ -1052,7 +1058,7 @@ public class MethodTrackerChangeHistory extends AbstractChangeHistory<Method> {
 						}
 					}
 				}
-			} catch(IOException e) {
+			} catch(UncheckedIOException e) {
 				e.printStackTrace();
 			}
 		}

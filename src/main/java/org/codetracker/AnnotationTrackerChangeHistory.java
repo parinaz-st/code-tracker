@@ -1,7 +1,11 @@
 package org.codetracker;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.tuple.Pair;
 import org.codetracker.api.History;
@@ -18,11 +22,18 @@ import org.codetracker.element.Class;
 import org.codetracker.element.Method;
 import org.refactoringminer.api.Refactoring;
 
+import com.github.difflib.DiffUtils;
+import com.github.difflib.patch.AbstractDelta;
+import com.github.difflib.patch.Chunk;
+
 import gr.uom.java.xmi.LocationInfo.CodeElementType;
 import gr.uom.java.xmi.UMLAnnotation;
 import gr.uom.java.xmi.UMLAttribute;
 import gr.uom.java.xmi.UMLEnumConstant;
+import gr.uom.java.xmi.UMLModel;
 import gr.uom.java.xmi.VariableDeclarationContainer;
+import gr.uom.java.xmi.decomposition.AbstractExpression;
+import gr.uom.java.xmi.decomposition.LeafExpression;
 import gr.uom.java.xmi.decomposition.UMLOperationBodyMapper;
 import gr.uom.java.xmi.diff.AddAttributeAnnotationRefactoring;
 import gr.uom.java.xmi.diff.AddAttributeModifierRefactoring;
@@ -33,6 +44,7 @@ import gr.uom.java.xmi.diff.ExtractOperationRefactoring;
 import gr.uom.java.xmi.diff.MergeOperationRefactoring;
 import gr.uom.java.xmi.diff.ModifyAttributeAnnotationRefactoring;
 import gr.uom.java.xmi.diff.MoveAndRenameAttributeRefactoring;
+import gr.uom.java.xmi.diff.MoveAnnotationRefactoring;
 import gr.uom.java.xmi.diff.MoveAttributeRefactoring;
 import gr.uom.java.xmi.diff.MoveCodeRefactoring;
 import gr.uom.java.xmi.diff.MoveOperationRefactoring;
@@ -44,6 +56,7 @@ import gr.uom.java.xmi.diff.RemoveAttributeAnnotationRefactoring;
 import gr.uom.java.xmi.diff.RemoveAttributeModifierRefactoring;
 import gr.uom.java.xmi.diff.RenameAttributeRefactoring;
 import gr.uom.java.xmi.diff.RenameOperationRefactoring;
+import gr.uom.java.xmi.diff.ReplaceAnonymousWithClassRefactoring;
 import gr.uom.java.xmi.diff.SplitOperationRefactoring;
 import gr.uom.java.xmi.diff.UMLAbstractClassDiff;
 import gr.uom.java.xmi.diff.UMLAnnotationDiff;
@@ -159,6 +172,17 @@ public class AnnotationTrackerChangeHistory extends AbstractChangeHistory<Annota
                     }
                 	break;
                 }
+                case REPLACE_ANONYMOUS_WITH_CLASS: {
+                    ReplaceAnonymousWithClassRefactoring anonymousWithClassRefactoring = (ReplaceAnonymousWithClassRefactoring) refactoring;
+                    for (UMLOperationBodyMapper bodyMapper : anonymousWithClassRefactoring.getDiff().getOperationBodyMapperList()) {
+                        Method methodAfter = Method.of(bodyMapper.getContainer2(), currentVersion);
+                        if (equalMethod.test(methodAfter)) {
+                            addedMethod(methodAfter, rightAnnotation, parentVersion);
+                            return true;
+                        }
+                    }
+                    break;
+                }
                 case MERGE_OPERATION: {
                     MergeOperationRefactoring mergeOperationRefactoring = (MergeOperationRefactoring) refactoring;
                     Method methodAfter = Method.of(mergeOperationRefactoring.getNewMethodAfterMerge(), currentVersion);
@@ -226,6 +250,11 @@ public class AnnotationTrackerChangeHistory extends AbstractChangeHistory<Annota
                         	            }
                         	        }
                             	}
+                                //annotations that are new in this method
+                                if (equalMethod.test(Method.of(bodyMapper.getContainer2(), currentVersion)) &&
+                                        checkBodyOfMatchedOperations(currentVersion, parentVersion, rightAnnotation::equalIdentifierIgnoringVersion, bodyMapper)) {
+                                    return true;
+                                }
                             }
                         }
                     }
@@ -307,6 +336,35 @@ public class AnnotationTrackerChangeHistory extends AbstractChangeHistory<Annota
     	annotationChangeHistory.handleAdd(annotationBefore, rightAnnotation, "added with attribute");
         elements.addFirst(annotationBefore);
         annotationChangeHistory.connectRelatedNodes();
+    }
+
+    /**
+     * Checks a merge commit that changes the method compared to all of its parents. Returns true and continues in the
+     * given non-first parent, if an annotation of the method is unchanged in that parent, but not in the first one.
+     */
+    public boolean checkUnchangedOnlyInNonFirstParent(UMLModel firstParentModel, Version firstParentVersion, UMLModel parentModel, Version parentVersion, UMLModel rightModel, Method rightMethod, Annotation rightAnnotation) {
+        return checkUnchangedOnlyInNonFirstParent(() -> MergeParentMapper.map(firstParentModel, firstParentVersion, rightModel, rightMethod),
+                MergeParentMapper.map(parentModel, parentVersion, rightModel, rightMethod), parentVersion, rightAnnotation);
+    }
+
+    /** The same check with the mappers of the method in the first and in the non-first parent to the method in the merge. */
+    boolean checkUnchangedOnlyInNonFirstParent(Supplier<UMLOperationBodyMapper> firstParentMapper, UMLOperationBodyMapper parentMapper, Version parentVersion, Annotation rightAnnotation) {
+        Predicate<Annotation> equalAnnotation = rightAnnotation::equalIdentifierIgnoringVersion;
+        Version currentVersion = rightAnnotation.getVersion();
+        return isUnchanged(parentMapper, currentVersion, equalAnnotation) &&
+                !isUnchanged(firstParentMapper.get(), currentVersion, equalAnnotation) &&
+                isMatched(parentMapper, currentVersion, parentVersion, equalAnnotation);
+    }
+
+    private static boolean isUnchanged(UMLOperationBodyMapper umlOperationBodyMapper, Version currentVersion, Predicate<Annotation> equalOperator) {
+        if (umlOperationBodyMapper == null || !umlOperationBodyMapper.getOperationSignatureDiff().isPresent())
+            return false;
+        for (Pair<UMLAnnotation, UMLAnnotation> mapping : umlOperationBodyMapper.getOperationSignatureDiff().get().getAnnotationListDiff().getCommonAnnotations()) {
+            Annotation annotationAfter = Annotation.of(mapping.getRight(), umlOperationBodyMapper.getContainer2(), currentVersion);
+            if (equalOperator.test(annotationAfter) && mapping.getLeft().toString().equals(mapping.getRight().toString()))
+                return true;
+        }
+        return false;
     }
 
     public boolean checkBodyOfMatchedOperations(Version currentVersion, Version parentVersion, Predicate<Annotation> equalOperator, UMLOperationBodyMapper umlOperationBodyMapper) {
@@ -412,7 +470,14 @@ public class AnnotationTrackerChangeHistory extends AbstractChangeHistory<Annota
     }
 
     private boolean isAdded(UMLAbstractClassDiff classDiff, Version currentVersion, Version parentVersion, Predicate<Annotation> equalOperator) {
-        for (UMLAnnotation annotation : classDiff.getAnnotationListDiff().getAddedAnnotations()) {
+        List<UMLAnnotation> addedAnnotations = new ArrayList<>(classDiff.getAnnotationListDiff().getAddedAnnotations());
+        //RefactoringMiner does not report an annotation that moves from a method to the class as added
+        for (Refactoring refactoring : classDiff.getRefactoringsBeforePostProcessing()) {
+            if (refactoring instanceof MoveAnnotationRefactoring && ((MoveAnnotationRefactoring) refactoring).getMovedAnnotationProvider() == classDiff.getNextClass()) {
+                addedAnnotations.add(((MoveAnnotationRefactoring) refactoring).getMovedAnnotation());
+            }
+        }
+        for (UMLAnnotation annotation : addedAnnotations) {
         	Annotation annotationAfter = Annotation.of(annotation, classDiff.getNextClass(), currentVersion);
             if (equalOperator.test(annotationAfter)) {
             	Annotation annotationBefore = Annotation.of(annotation, classDiff.getNextClass(), parentVersion);
@@ -662,5 +727,109 @@ public class AnnotationTrackerChangeHistory extends AbstractChangeHistory<Annota
 			}
 		}
 		return null;
+	}
+
+	/** Returns the change that the given line of the start annotation is credited to, comparing the annotation line by line. */
+	public HistoryInfo<Annotation> blameReturn(Annotation startAnnotation, int exactLineNumber) {
+		if (!isMultiLine(startAnnotation)) {
+			return blameReturn();
+		}
+		List<List<String>> lines = textOfLines(startAnnotation);
+		int index = exactLineNumber - startAnnotation.getLocation().getStartLine();
+		for (History.HistoryInfo<Annotation> historyInfo : getHistory()) {
+			for (Change change : historyInfo.getChangeList()) {
+				if (change instanceof Introduced) {
+					return historyInfo;
+				}
+				else if (change instanceof BodyChange) {
+					List<List<String>> linesAfter = textOfLines(historyInfo.getElementAfter());
+					if (!flatten(linesAfter).equals(flatten(lines))) {
+						//a change of another version of the annotation, which was merged but not kept
+						continue;
+					}
+					index = sameTextLine(lines, index, linesAfter);
+					List<List<String>> linesBefore = textOfLines(historyInfo.getElementBefore());
+					if (!isMultiLine(historyInfo.getElementBefore()) || flatten(linesBefore).equals(flatten(linesAfter))) {
+						return historyInfo;
+					}
+					int shift = 0;
+					for (AbstractDelta<List<String>> delta : DiffUtils.diff(linesBefore, linesAfter).getDeltas()) {
+						Chunk<List<String>> target = delta.getTarget();
+						if (index < target.getPosition()) {
+							break;
+						}
+						if (index < target.getPosition() + target.size()) {
+							return historyInfo;
+						}
+						shift += delta.getSource().size() - target.size();
+					}
+					index += shift;
+					lines = linesBefore;
+				}
+			}
+		}
+		return null;
+	}
+
+	private static boolean isMultiLine(Annotation annotation) {
+		return annotation.getLocation().getStartLine() < annotation.getLocation().getEndLine();
+	}
+
+	private static List<String> flatten(List<List<String>> lines) {
+		return lines.stream().flatMap(List::stream).collect(Collectors.toList());
+	}
+
+	/** The line of the same annotation with other line breaks, which has the first name or value of the given line. */
+	private static int sameTextLine(List<List<String>> lines, int index, List<List<String>> otherLines) {
+		if (lines.equals(otherLines)) {
+			return index;
+		}
+		if (lines.get(index).isEmpty()) {
+			//a line with only brackets
+			return otherLines.size() - 1;
+		}
+		int position = flatten(lines.subList(0, index)).size();
+		int otherIndex = 0;
+		while (position >= otherLines.get(otherIndex).size()) {
+			position -= otherLines.get(otherIndex).size();
+			otherIndex++;
+		}
+		return otherIndex;
+	}
+
+	/** The names and values in each line of the annotation. The model does not keep the text of the annotation with its line breaks. */
+	private static List<List<String>> textOfLines(Annotation annotation) {
+		UMLAnnotation umlAnnotation = annotation.getAnnotation();
+		List<AbstractExpression> expressions = new ArrayList<>(umlAnnotation.getMemberValuePairs().values());
+		expressions.addAll(umlAnnotation.getArguments());
+		if (umlAnnotation.getValue() != null) {
+			expressions.add(umlAnnotation.getValue());
+		}
+		List<LeafExpression> leaves = new ArrayList<>();
+		for (AbstractExpression expression : expressions) {
+			leaves.addAll(expression.getVariables());
+			leaves.addAll(expression.getTypeLiterals());
+			leaves.addAll(expression.getStringLiterals());
+			leaves.addAll(expression.getTextBlocks());
+			leaves.addAll(expression.getCharLiterals());
+			leaves.addAll(expression.getNumberLiterals());
+			leaves.addAll(expression.getBooleanLiterals());
+			leaves.addAll(expression.getNullLiterals());
+		}
+		leaves.sort(Comparator.comparingInt(leaf -> leaf.getLocationInfo().getStartOffset()));
+		int startLine = annotation.getLocation().getStartLine();
+		List<List<String>> lines = new ArrayList<>();
+		for (int line = startLine; line <= annotation.getLocation().getEndLine(); line++) {
+			lines.add(new ArrayList<>());
+		}
+		lines.get(0).add(umlAnnotation.getTypeName());
+		for (LeafExpression leaf : leaves) {
+			int index = leaf.getLocationInfo().getStartLine() - startLine;
+			//a text block has more than one line
+			for (String text : leaf.getString().split("\\R")) {
+				lines.get(index++).add(text.strip());
+			}
+		}
+		return lines;
 	}
 }

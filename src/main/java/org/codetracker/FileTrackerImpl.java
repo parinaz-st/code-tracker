@@ -6,12 +6,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.apache.commons.io.FilenameUtils;
@@ -21,6 +25,7 @@ import org.codetracker.api.CodeElement;
 import org.codetracker.api.CodeElementNotFoundException;
 import org.codetracker.api.History.HistoryInfo;
 import org.codetracker.api.Version;
+import org.codetracker.change.AbstractChange;
 import org.codetracker.change.Change;
 import org.codetracker.change.ChangeFactory;
 import org.codetracker.element.Annotation;
@@ -42,6 +47,8 @@ import org.refactoringminer.api.Refactoring;
 import org.refactoringminer.api.RefactoringMinerTimedOutException;
 import org.refactoringminer.api.RefactoringType;
 import org.refactoringminer.rm1.GitHistoryRefactoringMinerImpl;
+
+import com.google.common.base.Suppliers;
 
 import gr.uom.java.xmi.LocationInfo.CodeElementType;
 import gr.uom.java.xmi.UMLAbstractClass;
@@ -77,7 +84,11 @@ public class FileTrackerImpl extends BaseTracker {
 	private final List<String> lines = new ArrayList<>();
 	private final Map<CodeElement, AbstractChangeHistory<? extends BaseCodeElement>> programElementMap = new LinkedHashMap<>();
 	private final Map<CodeElement, AbstractChangeHistory<? extends BaseCodeElement>> nestedProgramElementMap = new LinkedHashMap<>();
+	private final AttributeStatements attributeStatements = new AttributeStatements(programElementMap, nestedProgramElementMap);
 	private final Map<Integer, HistoryInfo<? extends BaseCodeElement>> blameInfo = new LinkedHashMap<>();
+	/** The start class in the first parent of the analysed commit, or null if the commit renames or moves it. */
+	private Class classInFirstParent;
+	private final MethodVersions methodVersions = new MethodVersions(programElementMap);
 
 	public FileTrackerImpl(Repository repository, String startCommitId, String filePath) {
 		super(repository, startCommitId, filePath);
@@ -210,6 +221,7 @@ public class FileTrackerImpl extends BaseTracker {
 					} catch (CodeElementNotFoundException e) {}
 					if (codeElement != null && !StringUtils.isBlank(line)) {
 						AbstractChangeHistory<BaseCodeElement> changeHistory = (AbstractChangeHistory<BaseCodeElement>) factory(codeElement);
+						changeHistory.releaseElementsAfterPoll();
 						changeHistory.addFirst((BaseCodeElement) codeElement);
 						changeHistory.get().addNode((BaseCodeElement) codeElement);
 						programElementMap.put(codeElement, changeHistory);
@@ -222,6 +234,7 @@ public class FileTrackerImpl extends BaseTracker {
 					lineNumber++;
 				}
 			}
+			trackMethodsWithoutLine(startVersion);
 			HashSet<String> analysedCommits = new HashSet<>();
 			List<String> commits = null;
 			String lastFileName = null;
@@ -279,6 +292,16 @@ public class FileTrackerImpl extends BaseTracker {
 						}
 						break;
 					}
+					//NO CHANGE IN A NON-FIRST PARENT OF A MERGE COMMIT
+					//the file content was brought in by the merged branch, its history continues in the commits of that branch
+					if (fileUnchangedOnlyInNonFirstParent(commitId, rightClass.getFilePath())) {
+						continue;
+					}
+					//the merged branch has the same content in another source folder, its history continues in that file
+					Pair<UMLModel, Version> other = identicalFileInOtherFolderOfNonFirstParent(commitId, rightClass);
+					if (other != null && continueInOtherFolder(other.getLeft(), other.getRight(), rightModel, rightClass, currentVersion, startClass)) {
+						break;
+					}
 					UMLModel leftModel = getUMLModel(parentCommitId, Collections.singleton(rightClass.getFilePath()));
 					if(leftModel.getClassList().isEmpty()) {
 						Set<String> filePathsBefore = new LinkedHashSet<String>();
@@ -305,6 +328,7 @@ public class FileTrackerImpl extends BaseTracker {
 						if(leftClass != null)
 							modifiersChanged = true;
 					}
+					classInFirstParent = leftClass;
 					// No class signature change
 					if (leftClass != null && !annotationChanged && !modifiersChanged) {
 						UMLType leftSuperclass = leftClass.getUmlClass().getSuperclass();
@@ -328,7 +352,7 @@ public class FileTrackerImpl extends BaseTracker {
 							startClassChangeHistory.get().connectRelatedNodes();
 						}
 						checkSignatureFormatChange(startClassChangeHistory, leftClass, rightClass);
-						Map<Method, MethodTrackerChangeHistory> notFoundMethods = processMethodsWithSameSignature(rightModel, currentVersion, leftModel, parentVersion);
+						List<Pair<Method, MethodTrackerChangeHistory>> notFoundMethods = processMethodsWithSameSignature(rightModel, currentVersion, leftModel, parentVersion);
 						Map<Attribute, AttributeTrackerChangeHistory> notFoundAttributes = processAttributesWithSameSignature(rightModel, currentVersion, leftModel, parentVersion);
 						Map<Class, ClassTrackerChangeHistory> notFoundInnerClasses = new LinkedHashMap<>();
 						Set<Pair<Class, Class>> foundInnerClasses = new LinkedHashSet<>();
@@ -340,9 +364,11 @@ public class FileTrackerImpl extends BaseTracker {
 							}
 							else {
 								umlModelDiffLocal = leftModel.diff(rightModel);
+								//each commit is analysed once, so the model diffs of earlier commits are never used again
+								modelDiffCache.clear();
 								modelDiffCache.put(currentVersion.getId(), umlModelDiffLocal);
 							}
-							List<Refactoring> refactorings = umlModelDiffLocal.getRefactorings();
+							List<Refactoring> refactorings = MovedAnnotations.refactorings(umlModelDiffLocal);
 							processLocallyRefactoredMethods(notFoundMethods, umlModelDiffLocal, currentVersion, parentVersion, refactorings);
 							processLocallyRefactoredAttributes(notFoundAttributes, umlModelDiffLocal, currentVersion, parentVersion, refactorings);
 							processLocallyRefactoredInnerClasses(notFoundInnerClasses, umlModelDiffLocal, currentVersion, parentVersion, refactorings);
@@ -361,7 +387,7 @@ public class FileTrackerImpl extends BaseTracker {
 					}
 					else if (leftClass != null && (annotationChanged || modifiersChanged)) {
 						UMLModelDiff umlModelDiffLocal = leftModel.diff(rightModel);
-						List<Refactoring> refactorings = umlModelDiffLocal.getRefactorings();
+						List<Refactoring> refactorings = MovedAnnotations.refactorings(umlModelDiffLocal);
 						Set<Class> classRefactored = startClassChangeHistory.analyseClassRefactorings(refactorings, currentVersion, parentVersion, rightClass::equalIdentifierIgnoringVersion);
 						boolean refactored = !classRefactored.isEmpty();
 						if (refactored) {
@@ -386,7 +412,7 @@ public class FileTrackerImpl extends BaseTracker {
 								startClassChangeHistory.get().connectRelatedNodes();
 							}
 							checkSignatureFormatChange(startClassChangeHistory, leftClass, rightClass);
-							Map<Method, MethodTrackerChangeHistory> notFoundMethods = processMethodsWithSameSignature(rightModel, currentVersion, leftModel, parentVersion);
+							List<Pair<Method, MethodTrackerChangeHistory>> notFoundMethods = processMethodsWithSameSignature(rightModel, currentVersion, leftModel, parentVersion);
 							Map<Attribute, AttributeTrackerChangeHistory> notFoundAttributes = processAttributesWithSameSignature(rightModel, currentVersion, leftModel, parentVersion);
 							Map<Class, ClassTrackerChangeHistory> notFoundInnerClasses = new LinkedHashMap<>();
 							Set<Pair<Class, Class>> foundInnerClasses = new LinkedHashSet<>();
@@ -414,11 +440,11 @@ public class FileTrackerImpl extends BaseTracker {
 					if (!commitModel.moveSourceFolderRefactorings.isEmpty()) {
 						Pair<UMLModel, UMLModel> umlModelPairPartial = getUMLModelPair(commitModel, rightClass, s -> true, true);
 						UMLModelDiff umlModelDiffPartial = umlModelPairPartial.getLeft().diff(umlModelPairPartial.getRight());
-						List<Refactoring> refactoringsPartial = umlModelDiffPartial.getRefactorings();
+						List<Refactoring> refactoringsPartial = MovedAnnotations.refactorings(umlModelDiffPartial);
 						Set<Class> classRefactored = startClassChangeHistory.analyseClassRefactorings(refactoringsPartial, currentVersion, parentVersion, rightClass::equalIdentifierIgnoringVersion);
 						boolean refactored = !classRefactored.isEmpty();
 						if (refactored) {
-							Map<Method, MethodTrackerChangeHistory> notFoundMethods = processMethodsWithSameSignature(umlModelPairPartial.getRight(), currentVersion, umlModelPairPartial.getLeft(), parentVersion);
+							List<Pair<Method, MethodTrackerChangeHistory>> notFoundMethods = processMethodsWithSameSignature(umlModelPairPartial.getRight(), currentVersion, umlModelPairPartial.getLeft(), parentVersion);
 							Map<Attribute, AttributeTrackerChangeHistory> notFoundAttributes = processAttributesWithSameSignature(umlModelPairPartial.getRight(), currentVersion, umlModelPairPartial.getLeft(), parentVersion);
 							Map<Class, ClassTrackerChangeHistory> notFoundInnerClasses = new LinkedHashMap<>();
 							Set<Pair<Class, Class>> foundInnerClasses = new LinkedHashSet<>();
@@ -442,12 +468,12 @@ public class FileTrackerImpl extends BaseTracker {
 						}
 					}
 					{
-						Pair<UMLModel, UMLModel> umlModelPairAll = getUMLModelPair(commitModel, rightClass, s -> true, false);
-						UMLModelDiff umlModelDiffAll = umlModelPairAll.getLeft().diff(umlModelPairAll.getRight());
+						UMLModelDiff umlModelDiffAll = RelevantFiles.diff(commitModel, rightClass);
+						Pair<UMLModel, UMLModel> umlModelPairAll = Pair.of(umlModelDiffAll.getParentModel(), umlModelDiffAll.getChildModel());
 
 						List<Refactoring> refactorings = umlModelPairAll.getLeft().getClassList().isEmpty() ?
 								Collections.emptyList() :
-								umlModelDiffAll.getRefactorings();
+								MovedAnnotations.refactorings(umlModelDiffAll);
 
 						Set<Class> classRefactored = startClassChangeHistory.analyseClassRefactorings(refactorings, currentVersion, parentVersion, rightClass::equalIdentifierIgnoringVersion);
 						boolean refactored = !classRefactored.isEmpty();
@@ -459,7 +485,7 @@ public class FileTrackerImpl extends BaseTracker {
 							}
 						}
 						if (refactored && !extractedClass) {
-							Map<Method, MethodTrackerChangeHistory> notFoundMethods = processMethodsWithSameSignature(umlModelPairAll.getRight(), currentVersion, umlModelPairAll.getLeft(), parentVersion);
+							List<Pair<Method, MethodTrackerChangeHistory>> notFoundMethods = processMethodsWithSameSignature(umlModelPairAll.getRight(), currentVersion, umlModelPairAll.getLeft(), parentVersion);
 							Map<Attribute, AttributeTrackerChangeHistory> notFoundAttributes = processAttributesWithSameSignature(umlModelPairAll.getRight(), currentVersion, umlModelPairAll.getLeft(), parentVersion);
 							Map<Class, ClassTrackerChangeHistory> notFoundInnerClasses = new LinkedHashMap<>();
 							Set<Pair<Class, Class>> foundInnerClasses = new LinkedHashSet<>();
@@ -482,17 +508,17 @@ public class FileTrackerImpl extends BaseTracker {
 							break;
 						}
 						else if(extractedClass) {
-							processAddedMethods(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion);
-							processAddedAttributes(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion);
-							processAddedInnerClasses(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion, startClass);
+							processAddedMethods(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion, rightClass);
+							processAddedAttributes(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion, rightClass);
+							processAddedInnerClasses(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion, startClass, rightClass);
 							processAddedImportsAndClassComments(rightClass, parentVersion);
 							break;
 						}
 
 						if (startClassChangeHistory.isClassAdded(umlModelDiffAll, currentVersion, parentVersion, rightClass::equalIdentifierIgnoringVersion)) {
-							processAddedMethods(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion);
-							processAddedAttributes(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion);
-							processAddedInnerClasses(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion, startClass);
+							processAddedMethods(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion, rightClass);
+							processAddedAttributes(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion, rightClass);
+							processAddedInnerClasses(umlModelPairAll.getRight(), umlModelDiffAll, currentVersion, parentVersion, startClass, rightClass);
 							processAddedImportsAndClassComments(rightClass, parentVersion);
 							break;
 						}
@@ -523,7 +549,7 @@ public class FileTrackerImpl extends BaseTracker {
 					if (startBlockChangeHistory.getNested().size() > 0) {
 						for (Block nestedBlock : startBlockChangeHistory.getNested().keySet()) {
 							BlockTrackerChangeHistory nestedHistory = (BlockTrackerChangeHistory)programElementMap.get(nestedBlock);
-							if (nestedHistory.getBlockStartLineNumber() == lineNumber || nestedHistory.getBlockEndLineNumber() == lineNumber) {
+							if (startBlockChangeHistory.isBlamedOnNested(historyInfo, nestedBlock, lineNumber)) {
 								nestedBlock.checkClosingBracket(lineNumber);
 								nestedBlock.checkElseBlockStart(lineNumber);
 								nestedBlock.checkElseBlockEnd(lineNumber);
@@ -569,7 +595,7 @@ public class FileTrackerImpl extends BaseTracker {
 				else if (startElement instanceof Annotation) {
 					Annotation startAnnotation = (Annotation)startElement;
 					AnnotationTrackerChangeHistory annotationChangeHistory = (AnnotationTrackerChangeHistory) programElementMap.get(startAnnotation);
-					HistoryInfo<Annotation> historyInfo = annotationChangeHistory.blameReturn();
+					HistoryInfo<Annotation> historyInfo = annotationChangeHistory.blameReturn(startAnnotation, lineNumber);
 					blameInfo.put(lineNumber, historyInfo);
 				}
 				else {
@@ -577,6 +603,28 @@ public class FileTrackerImpl extends BaseTracker {
 				}
 			}
 		}
+	}
+
+	/** Continues with the class and its elements in the model, whose file is identical to the one of the merge, but in another source folder; false if the class is not found. */
+	private boolean continueInOtherFolder(UMLModel leftModel, Version leftVersion, UMLModel rightModel, Class rightClass, Version currentVersion, Class startClass) throws Exception {
+		ClassTrackerChangeHistory startClassChangeHistory = (ClassTrackerChangeHistory) programElementMap.get(startClass);
+		UMLModelDiff umlModelDiff = leftModel.diff(rightModel);
+		List<Refactoring> refactorings = MovedAnnotations.refactorings(umlModelDiff);
+		Set<Class> leftClasses = startClassChangeHistory.analyseClassRefactorings(refactorings, currentVersion, leftVersion, rightClass::equalIdentifierIgnoringVersion);
+		if (leftClasses.isEmpty()) {
+			return false;
+		}
+		classInFirstParent = null;
+		processLocallyRefactoredMethods(processMethodsWithSameSignature(rightModel, currentVersion, leftModel, leftVersion), umlModelDiff, currentVersion, leftVersion, refactorings);
+		processLocallyRefactoredAttributes(processAttributesWithSameSignature(rightModel, currentVersion, leftModel, leftVersion), umlModelDiff, currentVersion, leftVersion, refactorings);
+		//the identifiers of the inner classes have the source folder, so that all of them are in the second collection
+		Map<Class, ClassTrackerChangeHistory> innerClasses = new LinkedHashMap<>();
+		processInnerClassesWithSameSignature(rightModel, currentVersion, leftModel, leftVersion, startClass, new LinkedHashSet<>(), innerClasses);
+		processLocallyRefactoredInnerClasses(innerClasses, umlModelDiff, currentVersion, leftVersion, refactorings);
+		UMLAbstractClassDiff umlClassDiff = getUMLClassDiff(umlModelDiff, rightClass.getUmlClass().getLocationInfo().getSourceFolder(), rightClass.getUmlClass().getName());
+		processImportsAndClassComments(umlClassDiff, rightClass, currentVersion, leftVersion, refactorings);
+		leftClasses.forEach(startClassChangeHistory::addFirst);
+		return true;
 	}
 
 	private void processAddedImportsAndClassComments(Class rightClass, Version parentVersion) {
@@ -635,7 +683,31 @@ public class FileTrackerImpl extends BaseTracker {
 		}
 	}
 
-	private void processImportsAndClassComments(UMLAbstractClassDiff classDiff, Class rightClass, Version currentVersion, Version parentVersion, List<Refactoring> refactorings) {
+	/**
+	 * Checks if an element exists in a non-first parent of a merge commit, whose class has the same identifier as in the first
+	 * parent. Otherwise, the class is not found in the commits of the merged branch, and the element would lose its history.
+	 */
+	private boolean isInFollowedParent(Version currentVersion, String filePath, BiPredicate<UMLModel, Version> hasElement) throws Exception {
+		return existsInNonFirstParent(currentVersion.getId(), filePath, (model, version) -> classInFirstParent != null &&
+				getClass(model, version, classInFirstParent::equalIdentifierIgnoringVersion) != null && hasElement.test(model, version));
+	}
+
+	/** Checks if the class has an element in the merge commit and in a non-first parent of it, but not in the first parent. */
+	private boolean isOnlyInNonFirstParent(UMLAbstractClassDiff classDiff, Class rightClass, Version currentVersion, Version parentVersion, Predicate<Class> hasElement) throws Exception {
+		if (classDiff == null) {
+			return false;
+		}
+		Class leftClass = Class.of(classDiff.getOriginalClass(), parentVersion);
+		if (!leftClass.equalIdentifierIgnoringVersion(rightClass) || hasElement.test(leftClass)) {
+			return false;
+		}
+		return isInFollowedParent(currentVersion, rightClass.getFilePath(), (model, version) -> {
+			Class parentClass = getClass(model, version, rightClass::equalIdentifierIgnoringVersion);
+			return parentClass != null && hasElement.test(parentClass);
+		});
+	}
+
+	private void processImportsAndClassComments(UMLAbstractClassDiff classDiff, Class rightClass, Version currentVersion, Version parentVersion, List<Refactoring> refactorings) throws Exception {
 		boolean extracted = isExtracted(rightClass, refactorings);
 		for (CodeElement key : programElementMap.keySet()) {
 			if (key instanceof Import) {
@@ -648,6 +720,10 @@ public class FileTrackerImpl extends BaseTracker {
 					}
 					Import rightImport = rightClass.findImport(currentImport::equalIdentifierIgnoringVersion);
 					if (rightImport == null) {
+						continue;
+					}
+					//NO CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+					if (isOnlyInNonFirstParent(classDiff, rightClass, currentVersion, parentVersion, c -> c.findImport(rightImport::equalIdentifierIgnoringVersion) != null)) {
 						continue;
 					}
 					startImportChangeHistory.poll();
@@ -671,6 +747,10 @@ public class FileTrackerImpl extends BaseTracker {
 					if (rightComment == null) {
 						continue;
 					}
+					//NO CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+					if (isOnlyInNonFirstParent(classDiff, rightClass, currentVersion, parentVersion, c -> c.findComment(rightComment::equalIdentifierIgnoringVersion) != null)) {
+						continue;
+					}
 					startCommentChangeHistory.poll();
 					if (extracted) {
 						startCommentChangeHistory.addedClass(rightClass, rightComment, parentVersion);
@@ -692,6 +772,10 @@ public class FileTrackerImpl extends BaseTracker {
 					if (rightAnnotation == null) {
 						continue;
 					}
+					//NO CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+					if (isOnlyInNonFirstParent(classDiff, rightClass, currentVersion, parentVersion, c -> c.findAnnotation(rightAnnotation::equalIdentifierIgnoringVersion) != null)) {
+						continue;
+					}
 					startAnnotationChangeHistory.poll();
 					if (extracted) {
 						startAnnotationChangeHistory.addedClass(rightClass, rightAnnotation, parentVersion);
@@ -703,7 +787,11 @@ public class FileTrackerImpl extends BaseTracker {
 		}
 	}
 
-	private void processAddedInnerClasses(UMLModel rightModel, UMLModelDiff umlModelDiffAll, Version currentVersion, Version parentVersion, Class startClass) {
+	private static boolean isNestedIn(Class clazz, String className) {
+		return className.startsWith(clazz.getUmlClass().getName() + ".");
+	}
+
+	private void processAddedInnerClasses(UMLModel rightModel, UMLModelDiff umlModelDiffAll, Version currentVersion, Version parentVersion, Class startClass, Class rightClass) {
 		for (CodeElement key : programElementMap.keySet()) {
 			if (key instanceof Class && !key.equals(startClass)) {
 				Class startInnerClass = (Class)key;
@@ -715,20 +803,22 @@ public class FileTrackerImpl extends BaseTracker {
 				if (currentClass == null || currentClass.isAdded()) {
 					continue;
 				}
-				Class rightClass = getClass(rightModel, currentVersion, currentClass::equalIdentifierIgnoringVersion);
-				if (rightClass == null) {
+				Class rightInnerClass = getClass(rightModel, currentVersion, currentClass::equalIdentifierIgnoringVersion);
+				if (rightInnerClass == null) {
 					continue;
 				}
 				startInnerClassChangeHistory.poll();
-				if (startInnerClassChangeHistory.isClassAdded(umlModelDiffAll, currentVersion, parentVersion, rightClass::equalIdentifierIgnoringVersion)) {
+				if (startInnerClassChangeHistory.isClassAdded(umlModelDiffAll, currentVersion, parentVersion, rightInnerClass::equalIdentifierIgnoringVersion) ||
+						(isNestedIn(rightClass, rightInnerClass.getUmlClass().getName()) &&
+								startInnerClassChangeHistory.handleAddClass(currentVersion, parentVersion, rightInnerClass::equalIdentifierIgnoringVersion, rightInnerClass.getUmlClass(), "added with new class"))) {
 					for (CodeElement key2 : programElementMap.keySet()) {
 						if (key2 instanceof Comment) {
 							Comment startComment = (Comment)key2;
 							CommentTrackerChangeHistory startCommentChangeHistory = (CommentTrackerChangeHistory) programElementMap.get(startComment);
 							if ((startComment.getClazz().isPresent() && startComment.getClazz().get().equals(startInnerClass.getUmlClass())) ||
-									(!startCommentChangeHistory.isEmpty() && startCommentChangeHistory.peek().getClazz().isPresent() && rightClass.getUmlClass().equals(startCommentChangeHistory.peek().getClazz().get()))) {
+									(!startCommentChangeHistory.isEmpty() && startCommentChangeHistory.peek().getClazz().isPresent() && rightInnerClass.getUmlClass().equals(startCommentChangeHistory.peek().getClazz().get()))) {
 								Comment currentComment = startCommentChangeHistory.poll();
-								Comment rightComment = rightClass.findComment(currentComment::equalIdentifierIgnoringVersion);
+								Comment rightComment = rightInnerClass.findComment(currentComment::equalIdentifierIgnoringVersion);
 								if (rightComment != null) {
 									Comment commentBefore = Comment.of(rightComment.getComment(), rightComment.getClazz().get(), parentVersion);
 									startCommentChangeHistory.get().handleAdd(commentBefore, rightComment, "added with inner class");
@@ -741,9 +831,9 @@ public class FileTrackerImpl extends BaseTracker {
 							Annotation startAnnotation = (Annotation)key2;
 							AnnotationTrackerChangeHistory startAnnotationChangeHistory = (AnnotationTrackerChangeHistory) programElementMap.get(startAnnotation);
 							if ((startAnnotation.getClazz().isPresent() && startAnnotation.getClazz().get().equals(startInnerClass.getUmlClass())) ||
-									(!startAnnotationChangeHistory.isEmpty() && startAnnotationChangeHistory.peek().getClazz().isPresent() && rightClass.getUmlClass().equals(startAnnotationChangeHistory.peek().getClazz().get()))) {
+									(!startAnnotationChangeHistory.isEmpty() && startAnnotationChangeHistory.peek().getClazz().isPresent() && rightInnerClass.getUmlClass().equals(startAnnotationChangeHistory.peek().getClazz().get()))) {
 								Annotation currentAnnotation = startAnnotationChangeHistory.poll();
-								Annotation rightAnnotation = rightClass.findAnnotation(currentAnnotation::equalIdentifierIgnoringVersion);
+								Annotation rightAnnotation = rightInnerClass.findAnnotation(currentAnnotation::equalIdentifierIgnoringVersion);
 								if (rightAnnotation != null) {
 									Annotation annotationBefore = Annotation.of(rightAnnotation.getAnnotation(), rightAnnotation.getClazz().get(), parentVersion);
 									startAnnotationChangeHistory.get().handleAdd(annotationBefore, rightAnnotation, "added with inner class");
@@ -758,7 +848,7 @@ public class FileTrackerImpl extends BaseTracker {
 		}
 	}
 
-	private void processAddedAttributes(UMLModel rightModel, UMLModelDiff umlModelDiffAll, Version currentVersion, Version parentVersion) {
+	private void processAddedAttributes(UMLModel rightModel, UMLModelDiff umlModelDiffAll, Version currentVersion, Version parentVersion, Class rightClass) {
 		for (CodeElement key : programElementMap.keySet()) {
 			if (key instanceof Attribute) {
 				Attribute startAttribute = (Attribute)key;
@@ -773,16 +863,24 @@ public class FileTrackerImpl extends BaseTracker {
 				Attribute rightAttribute = getAttribute(rightModel, currentVersion, currentAttribute::equalIdentifierIgnoringVersion);
 				if (rightAttribute == null)
 					rightAttribute = currentAttribute;
-				if (startAttributeChangeHistory.isAttributeAdded(umlModelDiffAll, rightAttribute.getUmlAttribute().getLocationInfo().getSourceFolder(), rightAttribute.getUmlAttribute().getClassName(), currentVersion, parentVersion, rightAttribute::equalIdentifierIgnoringVersion, getAllClassesDiff(umlModelDiffAll))) {
+				if (startAttributeChangeHistory.isAttributeAdded(umlModelDiffAll, rightAttribute.getUmlAttribute().getLocationInfo().getSourceFolder(), rightAttribute.getUmlAttribute().getClassName(), currentVersion, parentVersion, rightAttribute::equalIdentifierIgnoringVersion, getAllClassesDiff(umlModelDiffAll)) ||
+						//a nested class that was moved into the new file, only if this version of the attribute is in the file
+						(rightAttribute != currentAttribute && isNestedIn(rightClass, rightAttribute.getUmlAttribute().getClassName()) &&
+								startAttributeChangeHistory.handleAddAttribute(currentVersion, parentVersion, rightAttribute::equalIdentifierIgnoringVersion, rightAttribute.getUmlAttribute(), "added with new class"))) {
+					attributeStatements.add(rightAttribute, parentVersion);
 					for (CodeElement key2 : programElementMap.keySet()) {
 						if (key2 instanceof Comment) {
 							Comment startComment = (Comment)key2;
 							CommentTrackerChangeHistory startCommentChangeHistory = (CommentTrackerChangeHistory) programElementMap.get(startComment);
 							if ((startComment.getOperation().isPresent() && startComment.getOperation().get().equals(startAttribute.getUmlAttribute())) ||
 									(!startCommentChangeHistory.isEmpty() && startCommentChangeHistory.peek().getOperation().isPresent() && rightAttribute.getUmlAttribute().equals(startCommentChangeHistory.peek().getOperation().get()))) {
-								Comment currentComment = startCommentChangeHistory.poll();
+								Comment currentComment = startCommentChangeHistory.peek();
+								if (currentComment == null || currentComment.isAdded()) {
+									continue;
+								}
 								Comment rightComment = rightAttribute.findComment(currentComment::equalIdentifierIgnoringVersion);
 								if (rightComment != null) {
+									startCommentChangeHistory.poll();
 									Comment commentBefore = Comment.of(rightComment.getComment(), rightComment.getOperation().get(), parentVersion);
 									startCommentChangeHistory.get().handleAdd(commentBefore, rightComment, "added with attribute");
 									startCommentChangeHistory.add(commentBefore);
@@ -795,9 +893,13 @@ public class FileTrackerImpl extends BaseTracker {
 							AnnotationTrackerChangeHistory startAnnotationChangeHistory = (AnnotationTrackerChangeHistory) programElementMap.get(startAnnotation);
 							if ((startAnnotation.getOperation().isPresent() && startAnnotation.getOperation().get().equals(startAttribute.getUmlAttribute())) ||
 									(!startAnnotationChangeHistory.isEmpty() && startAnnotationChangeHistory.peek().getOperation().isPresent() && rightAttribute.getUmlAttribute().equals(startAnnotationChangeHistory.peek().getOperation().get()))) {
-								Annotation currentAnnotation = startAnnotationChangeHistory.poll();
+								Annotation currentAnnotation = startAnnotationChangeHistory.peek();
+								if (currentAnnotation == null || currentAnnotation.isAdded()) {
+									continue;
+								}
 								Annotation rightAnnotation = rightAttribute.findAnnotation(currentAnnotation::equalIdentifierIgnoringVersion);
 								if (rightAnnotation != null) {
+									startAnnotationChangeHistory.poll();
 									Annotation annotationBefore = Annotation.of(rightAnnotation.getAnnotation(), rightAnnotation.getOperation().get(), parentVersion);
 									startAnnotationChangeHistory.get().handleAdd(annotationBefore, rightAnnotation, "added with attribute");
 									startAnnotationChangeHistory.add(annotationBefore);
@@ -811,34 +913,52 @@ public class FileTrackerImpl extends BaseTracker {
 		}
 	}
 
-	private void processAddedMethods(UMLModel rightModel, UMLModelDiff umlModelDiffAll, Version currentVersion, Version parentVersion) {
-		for (CodeElement key : programElementMap.keySet()) {
-			if (key instanceof Method) {
-				Method startMethod = (Method)key;
-				MethodTrackerChangeHistory startMethodChangeHistory = (MethodTrackerChangeHistory) programElementMap.get(startMethod);
-				Method currentMethod = startMethodChangeHistory.poll();
-				if (currentMethod == null) {
-					currentMethod = startMethodChangeHistory.getCurrent();
-				}
+	/** The current version of the method in each of its histories. A history has more than one, if the method came from several methods. */
+	private List<Pair<MethodTrackerChangeHistory, Method>> currentMethods(Method startMethod) {
+		List<Pair<MethodTrackerChangeHistory, Method>> currentMethods = new ArrayList<>();
+		for (MethodTrackerChangeHistory startMethodChangeHistory : methodVersions.of(startMethod)) {
+			if (startMethodChangeHistory.isEmpty()) {
+				currentMethods.add(Pair.of(startMethodChangeHistory, startMethodChangeHistory.getCurrent()));
+			}
+			while (!startMethodChangeHistory.isEmpty()) {
+				currentMethods.add(Pair.of(startMethodChangeHistory, startMethodChangeHistory.poll()));
+			}
+		}
+		return currentMethods;
+	}
+
+	private void processAddedMethods(UMLModel rightModel, UMLModelDiff umlModelDiffAll, Version currentVersion, Version parentVersion, Class rightClass) {
+		for (Method startMethod : methodVersions.startMethods()) {
+			for (Pair<MethodTrackerChangeHistory, Method> current : currentMethods(startMethod)) {
+				MethodTrackerChangeHistory startMethodChangeHistory = current.getLeft();
+				Method currentMethod = current.getRight();
+				methodVersions.select(startMethodChangeHistory);
 				if (currentMethod == null || currentMethod.isAdded()) {
 					continue;
 				}
 				Method rightMethod = getMethod(rightModel, currentVersion, currentMethod::equalIdentifierIgnoringVersion);
 				if (rightMethod == null)
 					rightMethod = currentMethod;
-				if (startMethodChangeHistory.isMethodAdded(umlModelDiffAll, rightMethod.getUmlOperation().getLocationInfo().getSourceFolder(), rightMethod.getUmlOperation().getClassName(), currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion, getAllClassesDiff(umlModelDiffAll))) {
+				if (startMethodChangeHistory.isMethodAdded(umlModelDiffAll, rightMethod.getUmlOperation().getLocationInfo().getSourceFolder(), rightMethod.getUmlOperation().getClassName(), currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion, getAllClassesDiff(umlModelDiffAll)) ||
+						//a nested class that was moved into the new file, only if this version of the method is in the file
+						(rightMethod != currentMethod && isNestedIn(rightClass, rightMethod.getUmlOperation().getClassName()) &&
+								startMethodChangeHistory.handleAddOperation(currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion, rightMethod.getUmlOperation(), "added with new class"))) {
 					for (CodeElement key2 : programElementMap.keySet()) {
+						if (!methodVersions.isInSelected(key2)) {
+							continue;
+						}
 						if (key2 instanceof Block) {
 							Block startBlock = (Block)key2;
 							BlockTrackerChangeHistory startBlockChangeHistory = (BlockTrackerChangeHistory) programElementMap.get(startBlock);
 							if (startBlock.getOperation().equals(startMethod.getUmlOperation()) ||
 									matchingPeekMethod(rightMethod, startBlockChangeHistory)) {
-								Block currentBlock = startBlockChangeHistory.poll();
+								Block currentBlock = startBlockChangeHistory.peek();
 								if (currentBlock == null) {
 									continue;
 								}
-								Block rightBlock = rightMethod.findBlock(currentBlock::equalIdentifierIgnoringVersion);
+								Block rightBlock = rightMethod.findBlock(currentBlock);
 								if (rightBlock != null) {
+									startBlockChangeHistory.poll();
 									Block blockBefore = Block.of(rightBlock.getComposite(), rightBlock.getOperation(), parentVersion);
 									startBlockChangeHistory.get().handleAdd(blockBefore, rightBlock, "added with method");
 									startBlockChangeHistory.add(blockBefore);
@@ -851,12 +971,13 @@ public class FileTrackerImpl extends BaseTracker {
 							CommentTrackerChangeHistory startCommentChangeHistory = (CommentTrackerChangeHistory) programElementMap.get(startComment);
 							if (matchingMethod(startMethod, startComment) ||
 									matchingPeekMethod(rightMethod, startCommentChangeHistory)) {
-								Comment currentComment = startCommentChangeHistory.poll();
+								Comment currentComment = startCommentChangeHistory.peek();
 								if (currentComment == null) {
 									continue;
 								}
 								Comment rightComment = rightMethod.findComment(currentComment::equalIdentifierIgnoringVersion);
 								if (rightComment != null) {
+									startCommentChangeHistory.poll();
 									Comment commentBefore = Comment.of(rightComment.getComment(), rightComment.getOperation().get(), parentVersion);
 									startCommentChangeHistory.get().handleAdd(commentBefore, rightComment, "added with method");
 									startCommentChangeHistory.add(commentBefore);
@@ -869,12 +990,13 @@ public class FileTrackerImpl extends BaseTracker {
 							AnnotationTrackerChangeHistory startAnnotationChangeHistory = (AnnotationTrackerChangeHistory) programElementMap.get(startAnnotation);
 							if (matchingMethod(startMethod, startAnnotation) ||
 									matchingPeekMethod(rightMethod, startAnnotationChangeHistory)) {
-								Annotation currentAnnotation = startAnnotationChangeHistory.poll();
+								Annotation currentAnnotation = startAnnotationChangeHistory.peek();
 								if (currentAnnotation == null) {
 									continue;
 								}
 								Annotation rightAnnotation = rightMethod.findAnnotation(currentAnnotation::equalIdentifierIgnoringVersion);
 								if (rightAnnotation != null) {
+									startAnnotationChangeHistory.poll();
 									Annotation commentBefore = Annotation.of(rightAnnotation.getAnnotation(), rightAnnotation.getOperation().get(), parentVersion);
 									startAnnotationChangeHistory.get().handleAdd(commentBefore, rightAnnotation, "added with method");
 									startAnnotationChangeHistory.add(commentBefore);
@@ -886,6 +1008,7 @@ public class FileTrackerImpl extends BaseTracker {
 				}
 			}
 		}
+		methodVersions.selectFirst();
 	}
 
 	private void processLocallyRefactoredAttributes(Map<Attribute, AttributeTrackerChangeHistory> notFoundAttributes, UMLModelDiff umlModelDiff, Version currentVersion, Version parentVersion, List<Refactoring> refactorings) throws Exception {
@@ -901,7 +1024,8 @@ public class FileTrackerImpl extends BaseTracker {
 			for (Refactoring r : refactorings) {
 				if (r.getRefactoringType().equals(RefactoringType.RENAME_ATTRIBUTE)) {
 					RenameAttributeRefactoring renameAttributeRefactoring = (RenameAttributeRefactoring)r;
-					if (renameAttributeRefactoring.getRenamedAttribute().getType() != null) {
+					if (renameAttributeRefactoring.getRenamedAttribute().getType() != null &&
+							rightAttribute.equalIdentifierIgnoringVersion(Attribute.of(renameAttributeRefactoring.getRenamedAttribute(), currentVersion))) {
 						renamedAttributeClassType = renameAttributeRefactoring.getRenamedAttribute().getType().getClassType();
 					}
 					if (renamedAttributeClassType != null) {
@@ -910,7 +1034,7 @@ public class FileTrackerImpl extends BaseTracker {
 						Set<String> filePathsCurrent = new HashSet<>();
 						populateFileSets(currentVersion.getId(), filePathsBefore, filePathsCurrent, renamedFilesHint);
 						for (String filePath : filePathsCurrent) {
-							if (filePath.endsWith(renamedAttributeClassType + ".java") && !filePathsBefore.contains(filePath)) {
+							if (filePath.endsWith("/" + renamedAttributeClassType + ".java") && !filePathsBefore.contains(filePath) && !renamedFilesHint.containsValue(filePath)) {
 								extractedClassFilePath = filePath;
 								break;
 							}
@@ -930,6 +1054,7 @@ public class FileTrackerImpl extends BaseTracker {
 				leftSideAttributes.addAll(attributeContainerChanged);
 				leftSideAttributes.addAll(attributeRefactored);
 				leftSideAttributes.forEach(startAttributeChangeHistory::addFirst);
+				attributeStatements.follow(leftSideAttributes.iterator().next(), rightAttribute, hasElement -> isInFollowedParent(currentVersion, rightAttribute.getFilePath(), hasElement));
 				if (leftSideAttributes.size() == 1) {
 					startAttributeChangeHistory.setCurrent(leftSideAttributes.iterator().next());
 				}
@@ -1010,13 +1135,14 @@ public class FileTrackerImpl extends BaseTracker {
 				}
 			}
 			else if(startAttributeChangeHistory.isAttributeAdded(umlModelDiff, rightAttribute.getUmlAttribute().getLocationInfo().getSourceFolder(), rightAttribute.getUmlAttribute().getClassName(), currentVersion, parentVersion, rightAttribute::equalIdentifierIgnoringVersion, getAllClassesDiff(umlModelDiff))) {
+				attributeStatements.add(rightAttribute, parentVersion);
 				for (CodeElement key2 : programElementMap.keySet()) {
 					if (key2 instanceof Comment) {
 						Comment startComment = (Comment)key2;
 						CommentTrackerChangeHistory startCommentChangeHistory = (CommentTrackerChangeHistory) programElementMap.get(startComment);
 						if ((startComment.getOperation().isPresent() && startComment.getOperation().get().equals(rightAttribute.getUmlAttribute())) ||
 								(!startCommentChangeHistory.isEmpty() && startCommentChangeHistory.peek().getOperation().isPresent() && rightAttribute.getUmlAttribute().equals(startCommentChangeHistory.peek().getOperation().get()))) {
-							Comment currentComment = startCommentChangeHistory.poll();
+							Comment currentComment = startCommentChangeHistory.peek();
 							if (currentComment == null) {
 								continue;
 							}
@@ -1024,6 +1150,7 @@ public class FileTrackerImpl extends BaseTracker {
 							if (rightComment == null) {
 								continue;
 							}
+							startCommentChangeHistory.poll();
 							startCommentChangeHistory.addedAttribute(rightAttribute, rightComment, parentVersion);
 						}
 					}
@@ -1032,7 +1159,7 @@ public class FileTrackerImpl extends BaseTracker {
 						AnnotationTrackerChangeHistory startAnnotationChangeHistory = (AnnotationTrackerChangeHistory) programElementMap.get(startAnnotation);
 						if ((startAnnotation.getOperation().isPresent() && startAnnotation.getOperation().get().equals(rightAttribute.getUmlAttribute())) ||
 								(!startAnnotationChangeHistory.isEmpty() && startAnnotationChangeHistory.peek().getOperation().isPresent() && rightAttribute.getUmlAttribute().equals(startAnnotationChangeHistory.peek().getOperation().get()))) {
-							Annotation currentAnnotation = startAnnotationChangeHistory.poll();
+							Annotation currentAnnotation = startAnnotationChangeHistory.peek();
 							if (currentAnnotation == null) {
 								continue;
 							}
@@ -1040,6 +1167,7 @@ public class FileTrackerImpl extends BaseTracker {
 							if (rightAnnotation == null) {
 								continue;
 							}
+							startAnnotationChangeHistory.poll();
 							startAnnotationChangeHistory.addedAttribute(rightAttribute, rightAnnotation, parentVersion);
 						}
 					}
@@ -1086,15 +1214,111 @@ public class FileTrackerImpl extends BaseTracker {
 		return false;
 	}
 
-	private void processLocallyRefactoredMethods(Map<Method, MethodTrackerChangeHistory> notFoundMethods, UMLModelDiff umlModelDiff, Version currentVersion, Version parentVersion, List<Refactoring> refactorings) throws RefactoringMinerTimedOutException {
+	private void track(Method method) {
+		AbstractChangeHistory<BaseCodeElement> changeHistory = (AbstractChangeHistory<BaseCodeElement>) factory(method);
+		changeHistory.releaseElementsAfterPoll();
+		changeHistory.addFirst(method);
+		changeHistory.get().addNode(method);
+		programElementMap.put(method, changeHistory);
+	}
+
+	/**
+	 * A line belongs to its innermost element, so that a method in a single line can be without a line of its own.
+	 * Tracks these methods too, because statements, comments and annotations are processed with their method.
+	 */
+	private void trackMethodsWithoutLine(Version startVersion) {
+		for (CodeElement key : new ArrayList<>(programElementMap.keySet())) {
+			VariableDeclarationContainer operation = null;
+			if (key instanceof Block) {
+				operation = ((Block) key).getOperation();
+			}
+			else if (key instanceof Comment) {
+				operation = ((Comment) key).getOperation().orElse(null);
+			}
+			else if (key instanceof Annotation) {
+				operation = ((Annotation) key).getOperation().orElse(null);
+			}
+			if (operation instanceof UMLOperation || operation instanceof UMLInitializer) {
+				Method method = Method.of(operation, startVersion);
+				if (!programElementMap.containsKey(method)) {
+					track(method);
+				}
+			}
+		}
+	}
+
+	/** Statements that were moved from another method continue there. Tracks that method too, because statements are processed with their method. */
+	private void trackSourcesOfMovedStatements() {
+		//many statements have the same method
+		Set<VariableDeclarationContainer> processed = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (CodeElement key : new ArrayList<>(programElementMap.keySet())) {
+			if (key instanceof Block && methodVersions.isInSelected(key)) {
+				Block block = ((BlockTrackerChangeHistory) programElementMap.get(key)).peek();
+				if (block != null && !block.isAdded() && (block.getOperation() instanceof UMLOperation || block.getOperation() instanceof UMLInitializer) &&
+						processed.add(block.getOperation())) {
+					Method method = Method.of(block.getOperation(), block.getVersion());
+					if (!isTracked(method)) {
+						track(method);
+					}
+				}
+			}
+		}
+	}
+
+	private boolean isTracked(Method codeElement) {
+		for (CodeElement key2 : programElementMap.keySet()) {
+			if (key2 instanceof Method) {
+				Method method = (Method)key2;
+				MethodTrackerChangeHistory methodChangeHistory = (MethodTrackerChangeHistory) programElementMap.get(method);
+				if (codeElement.getUmlOperation().equals(method.getUmlOperation())) {
+					return true;
+				}
+				if (codeElement.getUmlOperation() instanceof UMLOperation && method.getUmlOperation() instanceof UMLOperation &&
+						((UMLOperation)codeElement.getUmlOperation()).equalSignature((UMLOperation)method.getUmlOperation())) {
+					return true;
+				}
+				if (!methodChangeHistory.isEmpty() && codeElement.getUmlOperation().equals(methodChangeHistory.peek().getUmlOperation())) {
+					return true;
+				}
+				if (methodChangeHistory.getCurrent() != null && codeElement.getUmlOperation().equals(methodChangeHistory.getCurrent().getUmlOperation())) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private void processLocallyRefactoredMethods(List<Pair<Method, MethodTrackerChangeHistory>> notFoundMethods, UMLModelDiff umlModelDiff, Version currentVersion, Version parentVersion, List<Refactoring> refactorings) throws RefactoringMinerTimedOutException {
 		Set<CodeElement> alreadyProcessed = new HashSet<>();
-		for (Method rightMethod : notFoundMethods.keySet()) {
-			MethodTrackerChangeHistory startMethodChangeHistory = notFoundMethods.get(rightMethod);
+		for (Pair<Method, MethodTrackerChangeHistory> notFoundMethod : notFoundMethods) {
+			Method rightMethod = notFoundMethod.getLeft();
+			MethodTrackerChangeHistory startMethodChangeHistory = notFoundMethod.getRight();
 			Method startMethod = startMethodChangeHistory.getStart();
+			methodVersions.select(startMethodChangeHistory);
 			boolean moved = isMoved(rightMethod, refactorings);
 			Set<Method> leftSideMethods = startMethodChangeHistory.analyseMethodRefactorings(refactorings, currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion);
 			Set<Method> methodContainerChanged = startMethodChangeHistory.isMethodContainerChanged(umlModelDiff, refactorings, currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion, getClassMoveDiffList(umlModelDiff));
 			leftSideMethods.addAll(methodContainerChanged);
+			if (leftSideMethods.isEmpty() && !moved) {
+				UMLOperationBodyMapper mapper = findBodyMapper(umlModelDiff, rightMethod, currentVersion, parentVersion);
+				if (mapper == null) {
+					Method leftMethod = MethodVersions.sameMethodInOtherSourceFolder(umlModelDiff.getParentModel(), parentVersion, rightMethod);
+					if (leftMethod != null) {
+						startMethodChangeHistory.get().addChange(leftMethod, rightMethod, ChangeFactory.of(AbstractChange.Type.NO_CHANGE));
+						startMethodChangeHistory.get().connectRelatedNodes();
+						startMethodChangeHistory.addFirst(leftMethod);
+						startMethodChangeHistory.setCurrent(leftMethod);
+						processNestedStatementsAndComments(umlModelDiff.getChildModel(), currentVersion, umlModelDiff.getParentModel(), parentVersion,
+								startMethod, rightMethod, leftMethod);
+						continue;
+					}
+				}
+				else if (rightMethod.equalIdentifierIgnoringVersion(Method.of(mapper.getContainer2(), currentVersion))) {
+					Method leftMethod = Method.of(mapper.getContainer1(), parentVersion);
+					addChangesWithoutRefactoring(startMethodChangeHistory, leftMethod, rightMethod);
+					leftSideMethods.add(leftMethod);
+				}
+			}
 			boolean refactored = !leftSideMethods.isEmpty();
 			if (refactored || moved) {
 				leftSideMethods.forEach(startMethodChangeHistory::addFirst);
@@ -1102,6 +1326,9 @@ public class FileTrackerImpl extends BaseTracker {
 					startMethodChangeHistory.setCurrent(leftSideMethods.iterator().next());
 				}
 				for (CodeElement key2 : programElementMap.keySet()) {
+					if (!methodVersions.isInSelected(key2)) {
+						continue;
+					}
 					if (alreadyProcessed.contains(key2)) {
 						continue;
 					}
@@ -1114,7 +1341,7 @@ public class FileTrackerImpl extends BaseTracker {
 							if (currentBlock == null) {
 								continue;
 							}
-							Block rightBlock = rightMethod.findBlock(currentBlock::equalIdentifierIgnoringVersion);
+							Block rightBlock = rightMethod.findBlock(currentBlock);
 							if (rightBlock == null) {
 								//construct right block from mapper
 								UMLOperationBodyMapper mapper = findBodyMapper(umlModelDiff, rightMethod, currentVersion, parentVersion);
@@ -1149,11 +1376,13 @@ public class FileTrackerImpl extends BaseTracker {
 							if (found) {
 								continue;
 							}
-							found = startBlockChangeHistory.checkBodyOfMatchedOperations(currentVersion, parentVersion, rightBlock::equalIdentifierIgnoringVersion, findBodyMapper(umlModelDiff, rightMethod, currentVersion, parentVersion));
+							found = startBlockChangeHistory.checkBodyOfMatchedOperations(currentVersion, parentVersion, rightBlock::isSameStatement, findBodyMapper(umlModelDiff, rightMethod, currentVersion, parentVersion));
 							if (found) {
+								methodVersions.addNested(startBlockChangeHistory.getNested());
 								nestedProgramElementMap.putAll(startBlockChangeHistory.getNested());
 								continue;
 							}
+							startBlockChangeHistory.followSameTextOrAdd(rightMethod, rightBlock, findBodyMapper(umlModelDiff, rightMethod, currentVersion, parentVersion), parentVersion);
 						}
 					}
 					else if (key2 instanceof Comment) {
@@ -1197,6 +1426,7 @@ public class FileTrackerImpl extends BaseTracker {
 							if (found) {
 								continue;
 							}
+							startCommentChangeHistory.addedMethod(rightMethod, rightComment, parentVersion);
 						}
 					}
 					else if (key2 instanceof Annotation) {
@@ -1230,61 +1460,42 @@ public class FileTrackerImpl extends BaseTracker {
 							if (found) {
 								continue;
 							}
+							startAnnotationChangeHistory.addedMethod(rightMethod, rightAnnotation, parentVersion);
 						}
 					}
 				}
 				if (startMethodChangeHistory.peek() != null && startMethodChangeHistory.peek().isAdded() && startMethodChangeHistory.getSourceOperation() != null) {
 					Method codeElement = startMethodChangeHistory.getSourceOperation();
-					boolean found = false;
-					for (CodeElement key2 : programElementMap.keySet()) {
-						if (key2 instanceof Method) {
-							Method method = (Method)key2;
-							MethodTrackerChangeHistory methodChangeHistory = (MethodTrackerChangeHistory) programElementMap.get(method);
-							if (codeElement.getUmlOperation().equals(method.getUmlOperation())) {
-								found = true;
-								break;
-							}
-							if (codeElement.getUmlOperation() instanceof UMLOperation && method.getUmlOperation() instanceof UMLOperation &&
-									((UMLOperation)codeElement.getUmlOperation()).equalSignature((UMLOperation)method.getUmlOperation())) {
-								found = true;
-								break;
-							}
-							if (!methodChangeHistory.isEmpty() && codeElement.getUmlOperation().equals(methodChangeHistory.peek().getUmlOperation())) {
-								found = true;
-								break;
-							}
-							if (methodChangeHistory.getCurrent() != null && codeElement.getUmlOperation().equals(methodChangeHistory.getCurrent().getUmlOperation())) {
-								found = true;
-								break;
-							}
-						}
-					}
-					if (!found && remainingBlames(startMethod).size() > 0) {
-						AbstractChangeHistory<BaseCodeElement> changeHistory = (AbstractChangeHistory<BaseCodeElement>) factory(codeElement);
-						changeHistory.addFirst((BaseCodeElement) codeElement);
-						changeHistory.get().addNode((BaseCodeElement) codeElement);
-						programElementMap.put(codeElement, changeHistory);
+					if (!isTracked(codeElement) && remainingBlames(startMethod).size() > 0) {
+						track(codeElement);
 					}
 				}
+				trackSourcesOfMovedStatements();
 				if (moved) {
 					startMethodChangeHistory.handleAddOperation(currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion, rightMethod.getUmlOperation(), "moved method");
 				}
 			}
-			else if(startMethodChangeHistory.isMethodAdded(umlModelDiff, rightMethod.getUmlOperation().getLocationInfo().getSourceFolder(), rightMethod.getUmlOperation().getClassName(), currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion, getAllClassesDiff(umlModelDiff))) {
+			else if(startMethodChangeHistory.isMethodAdded(umlModelDiff, rightMethod.getUmlOperation().getLocationInfo().getSourceFolder(), rightMethod.getUmlOperation().getClassName(), currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion, getAllClassesDiff(umlModelDiff)) ||
+					//RefactoringMiner reports the method neither as matched nor as new, e.g., in a new local class
+					startMethodChangeHistory.handleAddOperation(currentVersion, parentVersion, rightMethod::equalIdentifierIgnoringVersion, rightMethod.getUmlOperation(), "new method")) {
 				for (CodeElement key2 : programElementMap.keySet()) {
+					if (!methodVersions.isInSelected(key2)) {
+						continue;
+					}
 					if (key2 instanceof Block) {
 						Block startBlock = (Block)key2;
 						BlockTrackerChangeHistory startBlockChangeHistory = (BlockTrackerChangeHistory) programElementMap.get(startBlock);
 						if (startBlock.getOperation().equals(startMethod.getUmlOperation()) ||
 								matchingPeekMethod(rightMethod, startBlockChangeHistory)) {
-							Block currentBlock = startBlockChangeHistory.poll();
+							Block currentBlock = startBlockChangeHistory.peek();
 							if (currentBlock == null) {
 								continue;
 							}
-							Block rightBlock = rightMethod.findBlock(currentBlock::equalIdentifierIgnoringVersion);
+							Block rightBlock = rightMethod.findBlock(currentBlock);
 							if (rightBlock == null) {
 								continue;
 							}
+							startBlockChangeHistory.poll();
 							startBlockChangeHistory.addedMethod(rightMethod, rightBlock, parentVersion);
 						}
 					}
@@ -1292,7 +1503,7 @@ public class FileTrackerImpl extends BaseTracker {
 						Comment startComment = (Comment)key2;
 						CommentTrackerChangeHistory startCommentChangeHistory = (CommentTrackerChangeHistory) programElementMap.get(startComment);
 						if (matchingMethod(rightMethod, startComment) || matchingPeekMethod(rightMethod, startCommentChangeHistory)) {
-							Comment currentComment = startCommentChangeHistory.poll();
+							Comment currentComment = startCommentChangeHistory.peek();
 							if (currentComment == null) {
 								continue;
 							}
@@ -1300,6 +1511,7 @@ public class FileTrackerImpl extends BaseTracker {
 							if (rightComment == null) {
 								continue;
 							}
+							startCommentChangeHistory.poll();
 							startCommentChangeHistory.addedMethod(rightMethod, rightComment, parentVersion);
 						}
 					}
@@ -1308,7 +1520,7 @@ public class FileTrackerImpl extends BaseTracker {
 						AnnotationTrackerChangeHistory startAnnotationChangeHistory = (AnnotationTrackerChangeHistory) programElementMap.get(startAnnotation);
 						if (matchingMethod(rightMethod, startAnnotation) ||
 								matchingPeekMethod(rightMethod, startAnnotationChangeHistory)) {
-							Annotation currentAnnotation = startAnnotationChangeHistory.poll();
+							Annotation currentAnnotation = startAnnotationChangeHistory.peek();
 							if (currentAnnotation == null) {
 								continue;
 							}
@@ -1316,12 +1528,14 @@ public class FileTrackerImpl extends BaseTracker {
 							if (rightAnnotation == null) {
 								continue;
 							}
+							startAnnotationChangeHistory.poll();
 							startAnnotationChangeHistory.addedMethod(rightMethod, rightAnnotation, parentVersion);
 						}
 					}
 				}
 			}
 		}
+		methodVersions.selectFirst();
 	}
 
 	private boolean matchingMethod(Method rightMethod, Comment startComment) {
@@ -1398,7 +1612,7 @@ public class FileTrackerImpl extends BaseTracker {
 	}
 
 	private void processInnerClassesWithSameSignature(UMLModel rightModel, Version currentVersion, UMLModel leftModel, Version parentVersion, Class startClass, 
-			Set<Pair<Class, Class>> foundInnerClasses, Map<Class, ClassTrackerChangeHistory> notFoundInnerClasses) {	
+			Set<Pair<Class, Class>> foundInnerClasses, Map<Class, ClassTrackerChangeHistory> notFoundInnerClasses) throws Exception {	
 		for (CodeElement key : programElementMap.keySet()) {
 			if (key instanceof Class && !key.equals(startClass)) {
 				Class startInnerClass = (Class)key;
@@ -1442,6 +1656,11 @@ public class FileTrackerImpl extends BaseTracker {
 					startInnerClassChangeHistory.addFirst(leftClass);
 					foundInnerClasses.add(Pair.of(leftClass, rightClass));
 				}
+				else if (isInFollowedParent(currentVersion, rightClass.getFilePath(), (model, version) -> getClass(model, version, rightClass::equalIdentifierIgnoringVersion) != null)) {
+					//NO CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+					startInnerClassChangeHistory.setCurrent(currentClass);
+					startInnerClassChangeHistory.addFirst(currentClass);
+				}
 				else {
 					notFoundInnerClasses.put(rightClass, startInnerClassChangeHistory);
 				}
@@ -1480,7 +1699,35 @@ public class FileTrackerImpl extends BaseTracker {
 							}
 							startCommentChangeHistory.poll();
 							UMLAbstractClassDiff innerClassDiff = getUMLClassDiff(umlModelDiff, rightInnerClassSourceFolder, rightInnerClassName);
+							if (innerClassDiff == null && classRefactored.stream().anyMatch(Class::isAdded)) {
+								//extracted class
+								startCommentChangeHistory.addedClass(rightInnerClass, rightComment, parentVersion);
+								continue;
+							}
 							startCommentChangeHistory.checkBodyOfMatchedClasses(currentVersion, parentVersion, rightComment::equalIdentifierIgnoringVersion, innerClassDiff);
+						}
+					}
+					else if (key instanceof Annotation) {
+						Annotation startAnnotation = (Annotation)key;
+						AnnotationTrackerChangeHistory startAnnotationChangeHistory = (AnnotationTrackerChangeHistory) programElementMap.get(startAnnotation);
+						if ((startAnnotation.getClazz().isPresent() && startAnnotation.getClazz().get().equals(rightInnerClass.getUmlClass())) ||
+								(!startAnnotationChangeHistory.isEmpty() && startAnnotationChangeHistory.peek().getClazz().isPresent() && rightInnerClass.getUmlClass().equals(startAnnotationChangeHistory.peek().getClazz().get()))) {
+							Annotation currentAnnotation = startAnnotationChangeHistory.peek();
+							if (currentAnnotation == null || currentAnnotation.isAdded()) {
+								continue;
+							}
+							Annotation rightAnnotation = rightInnerClass.findAnnotation(currentAnnotation::equalIdentifierIgnoringVersion);
+							if (rightAnnotation == null) {
+								continue;
+							}
+							startAnnotationChangeHistory.poll();
+							UMLAbstractClassDiff innerClassDiff = getUMLClassDiff(umlModelDiff, rightInnerClassSourceFolder, rightInnerClassName);
+							if (innerClassDiff == null && classRefactored.stream().anyMatch(Class::isAdded)) {
+								//extracted class
+								startAnnotationChangeHistory.addedClass(rightInnerClass, rightAnnotation, parentVersion);
+								continue;
+							}
+							startAnnotationChangeHistory.checkBodyOfMatchedClasses(currentVersion, parentVersion, rightAnnotation::equalIdentifierIgnoringVersion, innerClassDiff);
 						}
 					}
 				}
@@ -1504,12 +1751,29 @@ public class FileTrackerImpl extends BaseTracker {
 							startCommentChangeHistory.addedClass(rightInnerClass, rightComment, parentVersion);
 						}
 					}
+					else if (key instanceof Annotation) {
+						Annotation startAnnotation = (Annotation)key;
+						AnnotationTrackerChangeHistory startAnnotationChangeHistory = (AnnotationTrackerChangeHistory) programElementMap.get(startAnnotation);
+						if ((startAnnotation.getClazz().isPresent() && startAnnotation.getClazz().get().equals(rightInnerClass.getUmlClass())) ||
+								(!startAnnotationChangeHistory.isEmpty() && startAnnotationChangeHistory.peek().getClazz().isPresent() && rightInnerClass.getUmlClass().equals(startAnnotationChangeHistory.peek().getClazz().get()))) {
+							Annotation currentAnnotation = startAnnotationChangeHistory.peek();
+							if (currentAnnotation == null || currentAnnotation.isAdded()) {
+								continue;
+							}
+							Annotation rightAnnotation = rightInnerClass.findAnnotation(currentAnnotation::equalIdentifierIgnoringVersion);
+							if (rightAnnotation == null) {
+								continue;
+							}
+							startAnnotationChangeHistory.poll();
+							startAnnotationChangeHistory.addedClass(rightInnerClass, rightAnnotation, parentVersion);
+						}
+					}
 				}
 			}
 		}
 	}
 
-	private Map<Attribute, AttributeTrackerChangeHistory> processAttributesWithSameSignature(UMLModel rightModel, Version currentVersion, UMLModel leftModel, Version parentVersion) {
+	private Map<Attribute, AttributeTrackerChangeHistory> processAttributesWithSameSignature(UMLModel rightModel, Version currentVersion, UMLModel leftModel, Version parentVersion) throws Exception {
 		Map<Attribute, AttributeTrackerChangeHistory> notFoundAttributes = new LinkedHashMap<>();
 		for (CodeElement key : programElementMap.keySet()) {
 			if (key instanceof Attribute) {
@@ -1531,6 +1795,7 @@ public class FileTrackerImpl extends BaseTracker {
 					startAttributeChangeHistory.setCurrent(leftAttribute);
 					startAttributeChangeHistory.checkInitializerChange(rightAttribute, leftAttribute);
 					checkSignatureFormatChange(startAttributeChangeHistory, leftAttribute, rightAttribute);
+					attributeStatements.follow(leftAttribute, rightAttribute, hasElement -> isInFollowedParent(currentVersion, rightAttribute.getFilePath(), hasElement));
 					for (CodeElement key2 : programElementMap.keySet()) {
 						if (key2 instanceof Comment) {
 							Comment startComment = (Comment)key2;
@@ -1570,6 +1835,10 @@ public class FileTrackerImpl extends BaseTracker {
 						}
 					}
 				}
+				else if (isInFollowedParent(currentVersion, rightAttribute.getFilePath(), (model, version) -> getAttribute(model, version, rightAttribute::equalIdentifierIgnoringVersion) != null)) {
+					//NO CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+					startAttributeChangeHistory.setCurrent(currentAttribute);
+				}
 				else {
 					notFoundAttributes.put(rightAttribute, startAttributeChangeHistory);
 				}
@@ -1578,12 +1847,11 @@ public class FileTrackerImpl extends BaseTracker {
 		return notFoundAttributes;
 	}
 
-	private Map<Method, MethodTrackerChangeHistory> processMethodsWithSameSignature(UMLModel rightModel, Version currentVersion, UMLModel leftModel, Version parentVersion) throws RefactoringMinerTimedOutException {
-		Map<Method, MethodTrackerChangeHistory> notFoundMethods = new LinkedHashMap<>();
-		for (CodeElement key : programElementMap.keySet()) {
-			if (key instanceof Method) {
-				Method startMethod = (Method)key;
-				MethodTrackerChangeHistory startMethodChangeHistory = (MethodTrackerChangeHistory) programElementMap.get(startMethod);
+	private List<Pair<Method, MethodTrackerChangeHistory>> processMethodsWithSameSignature(UMLModel rightModel, Version currentVersion, UMLModel leftModel, Version parentVersion) throws Exception {
+		List<Pair<Method, MethodTrackerChangeHistory>> notFoundMethods = new ArrayList<>();
+		for (Method startMethod : methodVersions.startMethods()) {
+			for (MethodTrackerChangeHistory startMethodChangeHistory : methodVersions.of(startMethod)) {
+				methodVersions.select(startMethodChangeHistory);
 				if (startMethodChangeHistory.elements.size() > 1) {
 					Iterator<Method> iterator = startMethodChangeHistory.elements.iterator();
 					Set<Pair<Method, Method>> methodPairs = new LinkedHashSet<Pair<Method,Method>>();
@@ -1610,13 +1878,17 @@ public class FileTrackerImpl extends BaseTracker {
 							}
 							continue;
 						}
+						//NO CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+						if (isInFollowedParent(currentVersion, rightMethod.getFilePath(), (model, version) -> getMethod(model, version, rightMethod::equalIdentifierIgnoringVersion) != null)) {
+							continue;
+						}
 						//CHANGE BODY OR DOCUMENT
 						leftMethod = getMethod(leftModel, parentVersion, rightMethod::equalIdentifierIgnoringVersionAndDocumentAndBody);
 						if (leftMethod == null) {
 							leftMethod = getMethod(leftModel, parentVersion, rightMethod::equalIdentifierIgnoringVersionAndAnnotation);
 						}
 						if (leftMethod == null) {
-							notFoundMethods.put(rightMethod, startMethodChangeHistory);
+							notFoundMethods.add(Pair.of(rightMethod, startMethodChangeHistory));
 						}
 						else {
 							if (!leftMethod.equalBody(rightMethod))
@@ -1684,16 +1956,22 @@ public class FileTrackerImpl extends BaseTracker {
 							int rightBodyLines = rightBody.getCompositeStatement().getLocationInfo().getEndLine() - rightBody.getCompositeStatement().getLocationInfo().getStartLine();
 							differInBodyLines = leftBodyLines != rightBodyLines;
 						}
-						if (leftLines != rightLines || differInBodyLines) {
+						if (leftLines != rightLines || differInBodyLines || !leftMethod.getUmlOperation().getAnnotations().equals(rightMethod.getUmlOperation().getAnnotations())) {
 							processNestedStatementsAndComments(rightModel, currentVersion, leftModel, parentVersion,
 									startMethod, rightMethod, leftMethod);
 						}
 						continue;
 					}
+					//NO CHANGE ONLY IN A NON-FIRST PARENT OF A MERGE COMMIT
+					if (isInFollowedParent(currentVersion, rightMethod.getFilePath(), (model, version) -> getMethod(model, version, rightMethod::equalIdentifierIgnoringVersion) != null)) {
+						startMethodChangeHistory.setCurrent(currentMethod);
+						continue;
+					}
+					followMergedBranches(rightModel, currentVersion, leftModel, parentVersion, startMethod, rightMethod);
 					//CHANGE BODY OR DOCUMENT
 					leftMethod = getMethod(leftModel, parentVersion, rightMethod::equalIdentifierIgnoringVersionAndDocumentAndBody);
 					if (leftMethod == null) {
-						notFoundMethods.put(rightMethod, startMethodChangeHistory);
+						notFoundMethods.add(Pair.of(rightMethod, startMethodChangeHistory));
 					}
 					else {
 						if (!leftMethod.equalBody(rightMethod))
@@ -1720,7 +1998,21 @@ public class FileTrackerImpl extends BaseTracker {
 				}
 			}
 		}
+		methodVersions.selectFirst();
 		return notFoundMethods;
+	}
+
+	/** If a merge commit changes a method compared to all of its parents, follows the elements that it took from the merged branches there. */
+	private void followMergedBranches(UMLModel rightModel, Version currentVersion, UMLModel leftModel, Version parentVersion, Method startMethod, Method rightMethod) throws Exception {
+		Supplier<UMLOperationBodyMapper> firstParentMapper = Suppliers.memoize(() -> MergeParentMapper.map(leftModel, parentVersion, rightModel, rightMethod));
+		isInFollowedParent(currentVersion, rightMethod.getFilePath(), (model, version) -> {
+			UMLOperationBodyMapper parentMapper = MergeParentMapper.map(model, version, rightModel, rightMethod);
+			if (parentMapper != null) {
+				methodVersions.followMergedBranch(startMethod, rightMethod, firstParentMapper, parentMapper, version, nestedProgramElementMap);
+			}
+			//check all parents
+			return false;
+		});
 	}
 
 	private void checkSignatureFormatChange(ClassTrackerChangeHistory startClassChangeHistory, Class leftClass, Class rightClass) {
@@ -1739,6 +2031,23 @@ public class FileTrackerImpl extends BaseTracker {
 		}
 	}
 
+	/** Adds the changes of a method that RefactoringMiner matches without reporting a refactoring, e.g., if only the order of its exceptions changed. */
+	private void addChangesWithoutRefactoring(MethodTrackerChangeHistory startMethodChangeHistory, Method leftMethod, Method rightMethod) {
+		if (!leftMethod.equalBody(rightMethod))
+			startMethodChangeHistory.get().addChange(leftMethod, rightMethod, ChangeFactory.forMethod(Change.Type.BODY_CHANGE));
+		if (!leftMethod.equalDocuments(rightMethod))
+			startMethodChangeHistory.get().addChange(leftMethod, rightMethod, ChangeFactory.forMethod(Change.Type.DOCUMENTATION_CHANGE));
+		checkSignatureFormatChange(startMethodChangeHistory, leftMethod, rightMethod);
+		if (leftMethod.getUmlOperation() instanceof UMLOperation && rightMethod.getUmlOperation() instanceof UMLOperation) {
+			UMLOperation leftOperation = (UMLOperation)leftMethod.getUmlOperation();
+			UMLOperation rightOperation = (UMLOperation)rightMethod.getUmlOperation();
+			if (!leftOperation.getParameterTypeList().equals(rightOperation.getParameterTypeList()) ||
+					!leftOperation.getThrownExceptionTypes().equals(rightOperation.getThrownExceptionTypes()))
+				startMethodChangeHistory.get().addChange(leftMethod, rightMethod, ChangeFactory.forMethod(Change.Type.SIGNATURE_FORMAT_CHANGE));
+		}
+		startMethodChangeHistory.get().connectRelatedNodes();
+	}
+
 	private void checkSignatureFormatChange(AttributeTrackerChangeHistory startAtributeChangeHistory, Attribute leftAttribute, Attribute rightAttribute) {
 		if (leftAttribute.differInFormatting(rightAttribute)) {
 			startAtributeChangeHistory.get().addChange(leftAttribute, rightAttribute, ChangeFactory.forAttribute(Change.Type.SIGNATURE_FORMAT_CHANGE));
@@ -1755,6 +2064,9 @@ public class FileTrackerImpl extends BaseTracker {
 			Comment leftComment = Comment.of(leftJavadoc, leftMethod.getUmlOperation(), parentVersion);
 			Comment rightComment = Comment.of(rightJavadoc, rightMethod.getUmlOperation(), currentVersion);
 			for (CodeElement key2 : programElementMap.keySet()) {
+				if (!methodVersions.isInSelected(key2)) {
+					continue;
+				}
 				if (key2 instanceof Comment) {
 					Comment startComment = (Comment)key2;
 					if (startComment.getLocation().getCodeElementType().equals(CodeElementType.JAVADOC)) {
@@ -1777,6 +2089,9 @@ public class FileTrackerImpl extends BaseTracker {
 		else if (leftJavadoc == null && rightJavadoc != null) {
 			Comment rightComment = Comment.of(rightJavadoc, rightMethod.getUmlOperation(), currentVersion);
 			for (CodeElement key2 : programElementMap.keySet()) {
+				if (!methodVersions.isInSelected(key2)) {
+					continue;
+				}
 				if (key2 instanceof Comment) {
 					Comment startComment = (Comment)key2;
 					if (startComment.getLocation().getCodeElementType().equals(CodeElementType.JAVADOC)) {
@@ -1824,6 +2139,9 @@ public class FileTrackerImpl extends BaseTracker {
 			Map<String, AbstractStatement> rightBlockIndex = null;
 			Map<String, List<AbstractCodeMapping>> mappingIndex = null;
 			for (CodeElement key2 : programElementMap.keySet()) {
+				if (!methodVersions.isInSelected(key2)) {
+					continue;
+				}
 				if (alreadyProcessed.contains(key2)) {
 					continue;
 				}
@@ -1839,7 +2157,7 @@ public class FileTrackerImpl extends BaseTracker {
 						if (rightBlockIndex == null) {
 							rightBlockIndex = rightMethod.blockIndex();
 						}
-						Block rightBlock = rightMethod.findBlock(rightBlockIndex, currentBlock.getIdentifierIgnoringVersion());
+						Block rightBlock = rightMethod.findBlock(rightBlockIndex, currentBlock);
 						if (rightBlock == null) {
 							continue;
 						}
@@ -1849,9 +2167,11 @@ public class FileTrackerImpl extends BaseTracker {
 							mappingIndex = BlockTrackerChangeHistory.mappingIndex(bodyMapper, currentVersion);
 						}
 						if (startBlockChangeHistory.checkBodyOfMatchedOperations(currentVersion, parentVersion, rightBlock, bodyMapper, mappingIndex)) {
+							methodVersions.addNested(startBlockChangeHistory.getNested());
 							nestedProgramElementMap.putAll(startBlockChangeHistory.getNested());
 							continue;
 						}
+						startBlockChangeHistory.followSameTextOrAdd(rightMethod, rightBlock, bodyMapper, parentVersion);
 					}
 				}
 				else if (key2 instanceof Comment) {
@@ -1872,6 +2192,7 @@ public class FileTrackerImpl extends BaseTracker {
 						if (startCommentChangeHistory.checkBodyOfMatchedOperations(currentVersion, parentVersion, rightComment::equalIdentifierIgnoringVersion, bodyMapper)) {
 							continue;
 						}
+						startCommentChangeHistory.addedMethod(rightMethod, rightComment, parentVersion);
 					}
 				}
 				else if (key2 instanceof Annotation) {
@@ -1892,6 +2213,7 @@ public class FileTrackerImpl extends BaseTracker {
 						if (startAnnotationChangeHistory.checkBodyOfMatchedOperations(currentVersion, parentVersion, rightAnnotation::equalIdentifierIgnoringVersion, bodyMapper)) {
 							continue;
 						}
+						startAnnotationChangeHistory.addedMethod(rightMethod, rightAnnotation, parentVersion);
 					}
 				}
 			}
@@ -1910,7 +2232,7 @@ public class FileTrackerImpl extends BaseTracker {
 			List<UMLOperation> rightSideOperations = new ArrayList<UMLOperation>();
 			for(UMLAbstractClass umlClass : rightModel.getClassList()) {
 				if(umlClass.getName().equals(rightMethod.getUmlOperation().getClassName())) {
-					UMLClass leftClass = leftModel.getClass((UMLClass)umlClass);
+					UMLClass leftClass = leftModel.getClass((UMLClass)umlClass, rightModel.getClassList());
 					if(leftClass != null) {
 						for(UMLOperation operation : umlClass.getOperations()) {
 							if(!leftClass.containsOperationWithTheSameSignature(operation)) {
@@ -1934,6 +2256,8 @@ public class FileTrackerImpl extends BaseTracker {
 				}
 				else {
 					umlModelDiffLocal = leftModel.diff(rightModel);
+					//each commit is analysed once, so the model diffs of earlier commits are never used again
+					modelDiffCache.clear();
 					modelDiffCache.put(currentVersion.getId(), umlModelDiffLocal);
 				}
 				//this bodyMapper has mapping optimization
@@ -1947,6 +2271,9 @@ public class FileTrackerImpl extends BaseTracker {
 		Map<String, AbstractStatement> rightBlockIndex = null;
 		Map<String, List<AbstractCodeMapping>> mappingIndex = null;
 		for (CodeElement key2 : programElementMap.keySet()) {
+			if (!methodVersions.isInSelected(key2)) {
+				continue;
+			}
 			if (key2 instanceof Block) {
 				Block startBlock = (Block)key2;
 				BlockTrackerChangeHistory startBlockChangeHistory = (BlockTrackerChangeHistory) programElementMap.get(startBlock);
@@ -1959,7 +2286,7 @@ public class FileTrackerImpl extends BaseTracker {
 					if (rightBlockIndex == null) {
 						rightBlockIndex = rightMethod.blockIndex();
 					}
-					Block rightBlock = rightMethod.findBlock(rightBlockIndex, currentBlock.getIdentifierIgnoringVersion());
+					Block rightBlock = rightMethod.findBlock(rightBlockIndex, currentBlock);
 					if (rightBlock == null) {
 						continue;
 					}
@@ -1968,9 +2295,11 @@ public class FileTrackerImpl extends BaseTracker {
 						mappingIndex = BlockTrackerChangeHistory.mappingIndex(bodyMapper, currentVersion);
 					}
 					if (startBlockChangeHistory.checkBodyOfMatchedOperations(currentVersion, parentVersion, rightBlock, bodyMapper, mappingIndex)) {
+						methodVersions.addNested(startBlockChangeHistory.getNested());
 						nestedProgramElementMap.putAll(startBlockChangeHistory.getNested());
 						continue;
 					}
+					startBlockChangeHistory.followSameTextOrAdd(rightMethod, rightBlock, bodyMapper, parentVersion);
 				}
 			}
 			else if (key2 instanceof Comment) {
@@ -1990,6 +2319,7 @@ public class FileTrackerImpl extends BaseTracker {
 					if (startCommentChangeHistory.checkBodyOfMatchedOperations(currentVersion, parentVersion, rightComment::equalIdentifierIgnoringVersion, bodyMapper)) {
 						continue;
 					}
+					startCommentChangeHistory.addedMethod(rightMethod, rightComment, parentVersion);
 				}
 			}
 			else if (key2 instanceof Annotation) {
@@ -2009,6 +2339,7 @@ public class FileTrackerImpl extends BaseTracker {
 					if (startAnnotationChangeHistory.checkBodyOfMatchedOperations(currentVersion, parentVersion, rightAnnotation::equalIdentifierIgnoringVersion, bodyMapper)) {
 						continue;
 					}
+					startAnnotationChangeHistory.addedMethod(rightMethod, rightAnnotation, parentVersion);
 				}
 			}
 		}

@@ -1,6 +1,7 @@
 package org.codetracker;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -22,8 +23,11 @@ import org.codetracker.element.Class;
 import org.codetracker.element.Comment;
 import org.codetracker.element.Import;
 import org.codetracker.element.Method;
+import org.codetracker.util.Background;
+import org.refactoringminer.api.Refactoring;
 import org.refactoringminer.api.RefactoringMinerTimedOutException;
 import org.refactoringminer.rm1.GitHistoryRefactoringMinerImpl;
+import org.refactoringminer.util.PathFileUtils;
 
 import gr.uom.java.xmi.UMLAbstractClass;
 import gr.uom.java.xmi.UMLAnonymousClass;
@@ -183,6 +187,21 @@ public abstract class AbstractTracker {
 	    return null;
 	}
 
+	private static UMLOperationBodyMapper findAnonymousClassBodyMapper(UMLOperationBodyMapper enclosingMapper, Method method, Version currentVersion) {
+	    for (UMLAnonymousClassDiff anonymousClassDiff : enclosingMapper.getAnonymousClassDiffs()) {
+	        for (UMLOperationBodyMapper mapper : anonymousClassDiff.getOperationBodyMapperList()) {
+	            if (method.equalIdentifierIgnoringVersion(Method.of(mapper.getContainer2(), currentVersion))) {
+	                return mapper;
+	            }
+	            UMLOperationBodyMapper nestedMapper = findAnonymousClassBodyMapper(mapper, method, currentVersion);
+	            if (nestedMapper != null) {
+	                return nestedMapper;
+	            }
+	        }
+	    }
+	    return null;
+	}
+
 	protected static UMLOperationBodyMapper findBodyMapper(UMLModelDiff umlModelDiff, Method method, Version currentVersion, Version parentVersion) throws RefactoringMinerTimedOutException {
 		UMLAbstractClassDiff umlClassDiff = getUMLClassDiff(umlModelDiff, method.getUmlOperation().getLocationInfo().getSourceFolder(), method.getUmlOperation().getClassName());
 	    if (umlClassDiff != null) {
@@ -194,6 +213,15 @@ public abstract class AbstractTracker {
 	            Method methodRight = Method.of(operationBodyMapper.getContainer2(), currentVersion);
 	            if (method.equalIdentifierIgnoringVersion(methodRight)) {
 	                return operationBodyMapper;
+	            }
+	        }
+	    }
+	    //the class diff is that of a single anonymous class, but many of them can have the same name in a method
+	    for (UMLClassBaseDiff classDiff : getAllClassesDiff(umlModelDiff)) {
+	        for (UMLOperationBodyMapper operationBodyMapper : classDiff.getOperationBodyMapperList()) {
+	            UMLOperationBodyMapper anonymousClassBodyMapper = findAnonymousClassBodyMapper(operationBodyMapper, method, currentVersion);
+	            if (anonymousClassBodyMapper != null) {
+	                return anonymousClassBodyMapper;
 	            }
 	        }
 	    }
@@ -209,7 +237,7 @@ public abstract class AbstractTracker {
 	            if (classDiff instanceof UMLClassRenameDiff) {
 	                UMLClassMatcher.MatchResult matchResult = ((UMLClassRenameDiff) classDiff).getMatchResult();
 	                int matchedMembers = matchResult.getMatchedOperations() + matchResult.getMatchedAttributes();
-	                if (matchedMembers > maxMatchedMembers) {
+	                if (maxRenameDiff == null || matchedMembers > maxMatchedMembers) {
 	                    maxMatchedMembers = matchedMembers;
 	                    maxRenameDiff = classDiff;
 	                }
@@ -217,7 +245,7 @@ public abstract class AbstractTracker {
 	            else if (classDiff instanceof UMLClassMoveDiff) {
 	                UMLClassMatcher.MatchResult matchResult = ((UMLClassMoveDiff) classDiff).getMatchResult();
 	                int matchedMembers = matchResult.getMatchedOperations() + matchResult.getMatchedAttributes();
-	                if (matchedMembers > maxMatchedMembers) {
+	                if (maxRenameDiff == null || matchedMembers > maxMatchedMembers) {
 	                    maxMatchedMembers = matchedMembers;
 	                    maxRenameDiff = classDiff;
 	                }
@@ -329,8 +357,9 @@ public abstract class AbstractTracker {
 	        optimizeUMLModelPair(leftSideUMLModel, rightSideUMLModel, rightSideFileName, commitModel.renamedFilesHint);
 	        return Pair.of(leftSideUMLModel, rightSideUMLModel);
 	    } else {
-	        UMLModel leftSideUMLModel = GitHistoryRefactoringMinerImpl.createModel(commitModel.fileContentsBeforeTrimmed, commitModel.repositoryDirectoriesBefore);
+	        Background<UMLModel> leftSide = Background.start(() -> GitHistoryRefactoringMinerImpl.createModel(commitModel.fileContentsBeforeTrimmed, commitModel.repositoryDirectoriesBefore));
 	        UMLModel rightSideUMLModel = GitHistoryRefactoringMinerImpl.createModel(commitModel.fileContentsCurrentTrimmed, commitModel.repositoryDirectoriesCurrent);
+	        UMLModel leftSideUMLModel = leftSide.get();
 	        optimizeUMLModelPair(leftSideUMLModel, rightSideUMLModel, rightSideFileName, commitModel.renamedFilesHint);
 	        //remove from rightSideModel the classes not matching the rightSideFileNamePredicate
 	        Set<UMLClass> rightClassesToBeRemoved = new HashSet<>();
@@ -423,7 +452,7 @@ public abstract class AbstractTracker {
 
 	private static void optimizeUMLModelPair(UMLModel leftSideUMLModel, UMLModel rightSideUMLModel, final String rightSideFileName, Map<String, String> renamedFilesHint) {
 	    for (UMLClass leftClass : leftSideUMLModel.getClassList()) {
-	        UMLClass rightClass = rightSideUMLModel.getClass(leftClass);
+	        UMLClass rightClass = rightSideUMLModel.getClass(leftClass, leftSideUMLModel.getClassList());
 	        if (rightClass == null && renamedFilesHint.containsKey(leftClass.getSourceFile()) && !renamedFilesHint.get(leftClass.getSourceFile()).equals(rightSideFileName)) {
 	            String rightSideFile = renamedFilesHint.get(leftClass.getSourceFile());
 	            List<UMLClass> matchingRightClasses = new ArrayList<>();
@@ -520,6 +549,15 @@ public abstract class AbstractTracker {
 	    fileNames.add(currentFilePath);
 	    UMLAbstractClass classInChildModel = umlModelDiff.findClassInChildModel(sourceFolder, currentClassName);
 	    boolean newlyAddedFile = isNewlyAddedFile(commitModel, currentFilePath);
+	    //compare a newly added non-Java file with the files changed in the same commit, otherwise the code moved from them
+	    //looks like a renamed class, i.e., linux 3e51f33f kernel/sched.c -> kernel/sched_clock.c
+	    if (newlyAddedFile && !PathFileUtils.isJavaFile(currentFilePath)) {
+	        for (String filePath : commitModel.fileContentsCurrentTrimmed.keySet()) {
+	            if (commitModel.fileContentsBeforeTrimmed.containsKey(filePath)) {
+	                fileNames.add(filePath);
+	            }
+	        }
+	    }
 	    if (classInChildModel instanceof UMLClass) {
 	        UMLClass umlClass = (UMLClass) classInChildModel;
 	
@@ -828,7 +866,9 @@ public abstract class AbstractTracker {
 		            }
 	            }
 	        }
-	    return null;
+	    //in the initializer of an attribute, i.e., in a lambda or an anonymous class
+	    Attribute attribute = getAttribute(umlModel, version, a -> a.findBlockWithoutName(predicate) != null);
+	    return attribute != null ? attribute.findBlockWithoutName(predicate) : null;
 	}
 
 	protected static Annotation getAnnotation(UMLModel umlModel, Version version, Predicate<Annotation> predicate) {
@@ -1019,6 +1059,8 @@ public abstract class AbstractTracker {
 	
 	    public final Map<String, String> renamedFilesHint;
 	    public final List<MoveSourceFolderRefactoring> moveSourceFolderRefactorings;
+	    //Rename/Move Class of renamed non-Java files with identical (or trivially changed) contents, which are not in the trimmed file maps
+	    public final List<Refactoring> renamedModuleRefactorings;
 	    
 	    public final long commitTime;
 	    public final long authoredTime;
@@ -1027,6 +1069,14 @@ public abstract class AbstractTracker {
 	    public CommitModel(String parentCommitId, Set<String> repositoryDirectoriesBefore, Map<String, String> fileContentsBeforeOriginal, Map<String, String> fileContentsBeforeTrimmed, 
 	    		Set<String> repositoryDirectoriesCurrent, Map<String, String> fileContentsCurrentOriginal, Map<String, String> fileContentsCurrentTrimmed, 
 	    		Map<String, String> renamedFilesHint, List<MoveSourceFolderRefactoring> moveSourceFolderRefactorings,
+	    		long commitTime, long authoredTime, String commitAuthorName) {
+	        this(parentCommitId, repositoryDirectoriesBefore, fileContentsBeforeOriginal, fileContentsBeforeTrimmed, repositoryDirectoriesCurrent, fileContentsCurrentOriginal, fileContentsCurrentTrimmed,
+	        		renamedFilesHint, moveSourceFolderRefactorings, Collections.emptyList(), commitTime, authoredTime, commitAuthorName);
+	    }
+
+	    public CommitModel(String parentCommitId, Set<String> repositoryDirectoriesBefore, Map<String, String> fileContentsBeforeOriginal, Map<String, String> fileContentsBeforeTrimmed,
+	    		Set<String> repositoryDirectoriesCurrent, Map<String, String> fileContentsCurrentOriginal, Map<String, String> fileContentsCurrentTrimmed,
+	    		Map<String, String> renamedFilesHint, List<MoveSourceFolderRefactoring> moveSourceFolderRefactorings, List<Refactoring> renamedModuleRefactorings,
 	    		long commitTime, long authoredTime, String commitAuthorName) {
 	        this.parentCommitId = parentCommitId;
 	        this.repositoryDirectoriesBefore = repositoryDirectoriesBefore;
@@ -1037,6 +1087,7 @@ public abstract class AbstractTracker {
 	        this.fileContentsCurrentTrimmed = fileContentsCurrentTrimmed;
 	        this.renamedFilesHint = renamedFilesHint;
 	        this.moveSourceFolderRefactorings = moveSourceFolderRefactorings;
+	        this.renamedModuleRefactorings = renamedModuleRefactorings;
 	        this.commitTime = commitTime;
 	        this.authoredTime = authoredTime;
 	        this.commitAuthorName = commitAuthorName;

@@ -8,13 +8,18 @@
   "functionStartLine": 186,
   "expectedChanges": [
     {
-      "parentCommitId": "d22c99b28047c989f5f69f61f2816b16d8347291",
-      "commitId": "d6213b79b1788ded52ce1b653ea6d516c6c5d031",
-      "commitTime": 1521928477,
+      "parentCommitId": "e43e7316a78c33c7e1a1701da18f411cbf829d68",
+      "commitId": "30afff46c65d17dd4974f4831b1ea0f0232bdf75",
+      "altCommitId": "d6213b79b1788ded52ce1b653ea6d516c6c5d031",
+      "commitTime": 1520145965,
       "changeType": "body change",
       "elementFileBefore": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 190,
+      "elementEndLineBefore": 223,
       "elementNameBefore": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 190,
+      "elementEndLineAfter": 219,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -23,8 +28,12 @@
       "commitTime": 1500917888,
       "changeType": "body change",
       "elementFileBefore": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 184,
+      "elementEndLineBefore": 216,
       "elementNameBefore": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 185,
+      "elementEndLineAfter": 218,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -33,8 +42,12 @@
       "commitTime": 1500492129,
       "changeType": "documentation change",
       "elementFileBefore": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 179,
+      "elementEndLineBefore": 205,
       "elementNameBefore": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 183,
+      "elementEndLineAfter": 215,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -43,8 +56,12 @@
       "commitTime": 1500492129,
       "changeType": "body change",
       "elementFileBefore": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 179,
+      "elementEndLineBefore": 205,
       "elementNameBefore": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 183,
+      "elementEndLineAfter": 215,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -53,18 +70,27 @@
       "commitTime": 1480674726,
       "changeType": "documentation change",
       "elementFileBefore": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 145,
+      "elementEndLineBefore": 171,
       "elementNameBefore": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 148,
+      "elementEndLineAfter": 174,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
-      "parentCommitId": "88477e3f54563a3e932a6aeb4c9f0b3d66daa34b",
-      "commitId": "b78c7f2aa7bc5db3c28ff6d402cbc91359582584",
-      "commitTime": 1448831504,
+      "parentCommitId": "d7b5ef888417570fd4ff63cf1b18ba49bc13229c",
+      "commitId": "fd2dcddc447c8ae88fe5b1df9fca0326017309f8",
+      "altCommitId": "b78c7f2aa7bc5db3c28ff6d402cbc91359582584",
+      "commitTime": 1448485578,
       "changeType": "body change",
       "elementFileBefore": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 145,
+      "elementEndLineBefore": 171,
       "elementNameBefore": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 145,
+      "elementEndLineAfter": 171,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -73,8 +99,12 @@
       "commitTime": 1424028872,
       "changeType": "body change",
       "elementFileBefore": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 145,
+      "elementEndLineBefore": 167,
       "elementNameBefore": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 145,
+      "elementEndLineAfter": 171,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -83,8 +113,12 @@
       "commitTime": 1416134322,
       "changeType": "body change",
       "elementFileBefore": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 145,
+      "elementEndLineBefore": 163,
       "elementNameBefore": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 145,
+      "elementEndLineAfter": 167,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -93,8 +127,12 @@
       "commitTime": 1412437001,
       "changeType": "container change",
       "elementFileBefore": "pmd/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 145,
+      "elementEndLineBefore": 163,
       "elementNameBefore": "pmd/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd-java/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 145,
+      "elementEndLineAfter": 163,
       "elementNameAfter": "pmd-java/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "comment": "Move Source Folder pmd to pmd-java"
     },
@@ -104,8 +142,12 @@
       "commitTime": 1354051035,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 141,
+      "elementEndLineBefore": 161,
       "elementNameBefore": "pmd/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 141,
+      "elementEndLineAfter": 159,
       "elementNameAfter": "pmd/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -114,8 +156,12 @@
       "commitTime": 1321908307,
       "changeType": "container change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 141,
+      "elementEndLineBefore": 161,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/main/java/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 141,
+      "elementEndLineAfter": 161,
       "elementNameAfter": "pmd/src/main/java/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "comment": "Move Source Folder pmd/src to pmd/src/main/java"
     },
@@ -125,8 +171,12 @@
       "commitTime": 1259345415,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 139,
+      "elementEndLineBefore": 158,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 139,
+      "elementEndLineAfter": 159,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -135,8 +185,12 @@
       "commitTime": 1224307202,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 139,
+      "elementEndLineBefore": 158,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 139,
+      "elementEndLineAfter": 158,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -145,8 +199,12 @@
       "commitTime": 1214158050,
       "changeType": "annotation change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 139,
+      "elementEndLineBefore": 157,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 139,
+      "elementEndLineAfter": 158,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "comment": "Add Method Annotation @Override in method public visit(node ASTCompilationUnit, data Object) : Object from class net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver"
     },
@@ -156,8 +214,12 @@
       "commitTime": 1211524355,
       "changeType": "container change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 139,
+      "elementEndLineBefore": 157,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/lang/java/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 139,
+      "elementEndLineAfter": 157,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "comment": "Move Class net.sourceforge.pmd.typeresolution.ClassTypeResolver moved to net.sourceforge.pmd.lang.java.typeresolution.ClassTypeResolver"
     },
@@ -167,8 +229,12 @@
       "commitTime": 1205265809,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 140,
+      "elementEndLineBefore": 156,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 140,
+      "elementEndLineAfter": 158,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -177,8 +243,12 @@
       "commitTime": 1204698993,
       "changeType": "documentation change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 95,
+      "elementEndLineBefore": 111,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 134,
+      "elementEndLineAfter": 150,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -187,8 +257,12 @@
       "commitTime": 1195617452,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 89,
+      "elementEndLineBefore": 104,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 85,
+      "elementEndLineAfter": 101,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -197,8 +271,12 @@
       "commitTime": 1191507050,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 89,
+      "elementEndLineBefore": 104,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 89,
+      "elementEndLineAfter": 104,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -207,8 +285,12 @@
       "commitTime": 1191500633,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 89,
+      "elementEndLineBefore": 104,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 89,
+      "elementEndLineAfter": 104,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -217,8 +299,12 @@
       "commitTime": 1188334863,
       "changeType": "documentation change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 87,
+      "elementEndLineBefore": 99,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 89,
+      "elementEndLineAfter": 104,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -227,8 +313,12 @@
       "commitTime": 1188334863,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 87,
+      "elementEndLineBefore": 99,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 89,
+      "elementEndLineAfter": 104,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -237,8 +327,12 @@
       "commitTime": 1187699752,
       "changeType": "documentation change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 86,
+      "elementEndLineBefore": 97,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 87,
+      "elementEndLineAfter": 99,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -247,8 +341,12 @@
       "commitTime": 1176761801,
       "changeType": "documentation change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 86,
+      "elementEndLineBefore": 97,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 86,
+      "elementEndLineAfter": 97,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -257,8 +355,12 @@
       "commitTime": 1176761801,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 86,
+      "elementEndLineBefore": 97,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 86,
+      "elementEndLineAfter": 97,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -267,8 +369,12 @@
       "commitTime": 1170506892,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 43,
+      "elementEndLineBefore": 52,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 86,
+      "elementEndLineAfter": 97,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -277,8 +383,12 @@
       "commitTime": 1169083435,
       "changeType": "body change",
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineBefore": 44,
+      "elementEndLineBefore": 51,
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 44,
+      "elementEndLineAfter": 53,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)"
     },
     {
@@ -289,6 +399,8 @@
       "elementFileBefore": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
       "elementNameBefore": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "elementFileAfter": "pmd/src/net/sourceforge/pmd/typeresolution/ClassTypeResolver.java",
+      "elementStartLineAfter": 44,
+      "elementEndLineAfter": 51,
       "elementNameAfter": "pmd/src/net.sourceforge.pmd.typeresolution.ClassTypeResolver#visit(ASTCompilationUnit, Object)",
       "comment": "added with new class"
     }
