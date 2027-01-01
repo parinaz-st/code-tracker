@@ -35,6 +35,7 @@ import gr.uom.java.xmi.UMLAttribute;
 import gr.uom.java.xmi.UMLClass;
 import gr.uom.java.xmi.UMLClassMatcher;
 import gr.uom.java.xmi.UMLEnumConstant;
+import gr.uom.java.xmi.UMLInitializer;
 import gr.uom.java.xmi.UMLModel;
 import gr.uom.java.xmi.UMLOperation;
 import gr.uom.java.xmi.UMLParameter;
@@ -52,6 +53,7 @@ import gr.uom.java.xmi.diff.UMLClassBaseDiff;
 import gr.uom.java.xmi.diff.UMLClassDiff;
 import gr.uom.java.xmi.diff.UMLClassMoveDiff;
 import gr.uom.java.xmi.diff.UMLClassRenameDiff;
+import gr.uom.java.xmi.diff.UMLEnumConstantDiff;
 import gr.uom.java.xmi.diff.UMLModelDiff;
 
 public abstract class AbstractTracker {
@@ -276,6 +278,15 @@ public abstract class AbstractTracker {
 		        				break;
 		        			}
 		        		}
+	        		}
+	        	}
+	        	for (UMLEnumConstantDiff enumConstantDiff : classDiff.getEnumConstantDiffList()) {
+	        		if (enumConstantDiff.getAnonymousClassDiff().isPresent()) {
+	        			UMLAbstractClassDiff result = searchRecursively(className, enumConstantDiff.getAnonymousClassDiff().get());
+	        			if (result != null) {
+	        				sameNameDiff = result;
+	        				break;
+	        			}
 	        		}
 	        	}
 	        	for (Pair<UMLAttribute, UMLAttribute> pair : classDiff.getCommonAtrributes()) {
@@ -849,6 +860,13 @@ public abstract class AbstractTracker {
 	protected static Block getBlock(UMLModel umlModel, Version version, Predicate<Block> predicate) {
 	    if (umlModel != null)
 	        for (UMLClass umlClass : umlModel.getClassList()) {
+	            for (UMLInitializer initializer : umlClass.getInitializers()) {
+	            	Method method = Method.of(initializer, version);
+	            	Block block = method.findBlock(predicate);
+	            	if (block != null) {
+	            		return block;
+	            	}
+	            }
 	            for (UMLOperation operation : umlClass.getOperations()) {
 	            	Method method = Method.of(operation, version);
 	            	Block block = method.findBlock(predicate);
@@ -874,6 +892,11 @@ public abstract class AbstractTracker {
 	protected static Annotation getAnnotation(UMLModel umlModel, Version version, Predicate<Annotation> predicate) {
 	    if (umlModel != null)
 	        for (UMLClass umlClass : umlModel.getClassList()) {
+	        	Class clazz = Class.of(umlClass, version);
+	        	Annotation a = clazz.findAnnotation(predicate);
+	        	if (a != null) {
+            		return a;
+            	}
 	            for (UMLOperation operation : umlClass.getOperations()) {
 	            	Method method = Method.of(operation, version);
 	            	Annotation annotation = method.findAnnotation(predicate);
@@ -930,6 +953,13 @@ public abstract class AbstractTracker {
 	        	if (c != null) {
             		return c;
             	}
+	            for (UMLInitializer initializer : umlClass.getInitializers()) {
+	            	Method method = Method.of(initializer, version);
+	            	Comment comment = method.findComment(predicate);
+	            	if (comment != null) {
+	            		return comment;
+	            	}
+	            }
 	            for (UMLOperation operation : umlClass.getOperations()) {
 	            	Method method = Method.of(operation, version);
 	            	Comment comment = method.findComment(predicate);
